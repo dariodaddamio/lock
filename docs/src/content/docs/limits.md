@@ -65,6 +65,20 @@ you have not committed yet, as with any other file. While a merge or a rebase
 stops on a conflict, `lock` does not undo changes, and the commit hook checks the
 result.
 
+The git hooks folder follows the same rule. When `core.hooksPath` points to a
+folder inside the repository, such as `.githooks`, its hooks are tracked files,
+and a pull, checkout, or merge that leaves a hook exactly as the new HEAD has it is
+not undone. The commit hook may change this way too, as long as it keeps every
+`# lock` line it had. Any other change to the hooks folder, such as a hook that no commit
+has, is undone. So an agent that commits a changed hook while skipping the commit
+hook keeps that change. It shows up in the pull request for review, and CI still
+checks locked text.
+
+Husky 9 generates its hooks in `.husky/_` as untracked files and points
+`core.hooksPath` there. `lock` cannot tell husky's files from ones an agent wrote,
+so an agent command such as `npm install` that creates or changes them, or that
+sets `core.hooksPath`, is undone. Run that setup yourself.
+
 Approval in the Claude Code chat trusts Claude Code's edit prompt. Auto permission
 mode is not an approval path because a classifier could answer the prompt without
 showing it to you. A
