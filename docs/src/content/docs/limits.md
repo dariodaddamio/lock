@@ -62,8 +62,12 @@ lock covers and what it does not.
 A command that returns locked text to its committed state, such as `git checkout`
 or `git stash`, is not undone, so an agent can discard an edit to locked text that
 you have not committed yet, as with any other file. While a merge or a rebase
-stops on a conflict, `lock` does not undo changes, and the commit hook checks the
-result.
+that was already stopped on a conflict before the agent's tool call is still in
+progress, `lock` does not undo changes, and the commit hook checks the result. A
+merge that the agent itself starts gets no such exception, because `lock` cannot
+tell it apart from a faked one: if it stops on a conflict in locked text or in a
+tracked hook, `lock` puts those files back, the merge stays in progress, and you
+resolve it.
 
 The git hooks folder follows the same rule. When `core.hooksPath` points to a
 folder inside the repository, such as `.githooks`, its hooks are tracked files,
