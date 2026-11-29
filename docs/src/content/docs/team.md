@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dariodaddamio/lock@v0.3.4
+      - uses: dariodaddamio/lock@v0.3.5
 ```
 
 Second, make sure that a person reviews each approval before it reaches the main
