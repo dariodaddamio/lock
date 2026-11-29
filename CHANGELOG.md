@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.6 - November 29, 2026
+
+- A shell or MCP command can no longer write lock's own state. Before, a command
+  could forge an approval ticket in `.git/lock/asked`, or rewrite the snapshot
+  manifest so the repair restored nothing. Each call now snapshots `.git/lock` and
+  the git hooks folders and puts them back afterwards, and each snapshot is sealed
+  with a SHA-256 kept outside the repository. A snapshot whose seal is missing or
+  wrong fails closed: unapproved locked text goes back to HEAD and open tickets are
+  dropped. The first call after upgrading from an older version can fail closed
+  once this way, because older snapshots have no seal.
+- The user-config hook files `~/.codex/hooks.json` and `~/.cursor/hooks.json` are
+  now guarded like the other agent settings, so an agent cannot delete the hooks
+  that `lock doctor` accepts as installed.
+- When `core.hooksPath` points inside the repository, a pull, checkout or merge
+  that leaves a tracked hook exactly as the new HEAD has it is kept. Other changes
+  to the hooks folders are still undone.
+- An edit through a hard link to a whole-file-locked file is put back.
+- `lock update` reruns the official installer in the directory of the running
+  binary, and `lock update --check` says whether a newer release exists. No new
+  dependencies.
+
 ## 0.3.5 - November 29, 2026
 
 - Hook input that starts with a UTF-8 byte-order mark is accepted. Windows PowerShell
