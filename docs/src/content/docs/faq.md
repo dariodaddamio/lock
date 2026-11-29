@@ -50,6 +50,13 @@ Run `lock doctor`. It checks the setup and edits nothing. The usual causes are t
   checkout does not. Add `!.claude/` and `!.claude/settings.json` to `.gitignore`,
   and the same for the other agents, then commit the files.
 
+### How do I update lock?
+
+Run `lock update`. It runs the official installer in the directory of the `lock`
+binary that you run; that installer checks the download against `SHA256SUMS`. If you
+installed it with cargo, run `cargo install lock-hook --force` instead. `lock update
+--check` checks release tags with git without installing anything.
+
 ### How do I remove lock?
 
 Run `lock uninstall` in the repository, then delete the binary. The lock markers
