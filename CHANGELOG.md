@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5 - November 29, 2026
+
+- Hook input that starts with a UTF-8 byte-order mark is accepted. Windows PowerShell
+  adds the mark to text it pipes to a command, and Cursor on Windows can deliver hook
+  input that way, so lock read every call as not JSON and blocked it, including file
+  reads and terminal commands. Input that is not JSON is still blocked.
+
 ## 0.3.4 - November 19, 2026
 
 - Codex code mode is now checked. Codex 0.170 runs tool calls through its `exec`
