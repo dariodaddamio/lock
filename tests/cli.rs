@@ -83,6 +83,58 @@ fn marked_repo() -> PathBuf {
     dir
 }
 
+fn hook(dir: &Path, host: &str, input: &[u8]) -> Output {
+    use std::io::Write;
+    let mut child = Command::new(BIN)
+        .args(["hook", host])
+        .current_dir(dir)
+        .env("PATH", with_path(&bin_dir()))
+        .env_remove("CI")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn shell_call(dir: &Path) -> String {
+    serde_json::json!({
+        "hook_event_name": "beforeShellExecution",
+        "command": "echo hi",
+        "cwd": dir.to_string_lossy(),
+    })
+    .to_string()
+}
+
+#[test]
+fn hook_accepts_input_that_starts_with_a_byte_order_mark() {
+    let dir = marked_repo();
+    assert!(lock(&dir, &["install"]).status.success());
+    let mut input = "\u{feff}".as_bytes().to_vec();
+    input.extend_from_slice(shell_call(&dir).as_bytes());
+    let out = hook(&dir, "cursor", &input);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("\"permission\":\"allow\""),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn hook_still_blocks_input_that_is_not_json() {
+    let dir = marked_repo();
+    assert!(lock(&dir, &["install"]).status.success());
+    let out = hook(&dir, "cursor", "\u{feff}not json".as_bytes());
+    assert!(
+        text(&out).contains("\"permission\":\"deny\""),
+        "{}",
+        text(&out)
+    );
+}
+
 #[test]
 fn install_ends_with_next_steps() {
     let dir = marked_repo();
