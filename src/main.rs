@@ -11,6 +11,7 @@
 //!                                             register the hooks in this clone
 //!   lock uninstall                            remove them (terminal only)
 //!   lock doctor                               check that the guard works (read-only)
+//!   lock update [--check]                     replace this binary with the latest release
 
 mod approve;
 mod ask;
@@ -25,6 +26,7 @@ mod pending;
 mod regions;
 mod repo;
 mod shell;
+mod update;
 mod watch;
 
 use repo::{View, WHOLE_FILE, git_text, inventory, violations};
@@ -44,6 +46,9 @@ Commands:
                 Compare the locks with HEAD, the staged changes, or a base branch
   doctor        Check that lock guards this clone, and say how to fix what it does not
   uninstall     Remove the hooks that lock install added
+  update [--check]
+                Replace lock with the latest release, checked against its SHA256SUMS.
+                With --check, only say whether there is one (exit code 2 if there is)
   hook claude|codex|cursor
                 The agent hook, which the agent runs with one tool call on stdin
 
@@ -110,6 +115,9 @@ fn check(args: &[String]) -> Result<i32, String> {
 
 fn run(args: &[String]) -> Result<i32, String> {
     let rest = args.get(1..).unwrap_or_default();
+    if args.first().map(String::as_str) != Some("hook") {
+        update::remove_leftover();
+    }
     match args.first().map(String::as_str) {
         Some("hook") => match rest.first().map(String::as_str) {
             Some("claude") => hook_run(hook::Host::Claude),
@@ -140,6 +148,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         Some("doctor") => doctor::run(),
         Some("install") => install::run(rest),
         Some("uninstall") => install::uninstall(),
+        Some("update") => update::run(rest),
         Some("--version" | "-V") => {
             println!("lock {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
