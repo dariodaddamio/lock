@@ -514,6 +514,14 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
     };
     let refusals = judge_all(&root, &protected, &changes)?;
     if refusals.is_empty() {
+        // A hard link to a file locked as a whole is another path to the same bytes, so
+        // the edit is let through and checked by what it changed, like a shell command.
+        if changes
+            .iter()
+            .any(|change| may_alias_locked_file(&root, &change.path))
+        {
+            watch::before(&root, session, &other_key(&tool, call, input), false)?;
+        }
         return Ok(Outcome::Allow);
     }
     // A person may approve a locked change in Claude Code's own prompt. The first
@@ -684,6 +692,22 @@ struct Change {
     after: After,
 }
 
+/// Whether `path` may be a hard link to a file locked as a whole: it is not that file,
+/// yet it holds the same bytes. A copy passes this too, and its check after the edit
+/// then finds the locked file unchanged.
+fn may_alias_locked_file(root: &Path, path: &str) -> bool {
+    let Ok(bytes) = fs::read(root.join(path)) else {
+        return false;
+    };
+    let locked =
+        parse_file_locks(fs::read(root.join(FILE_LOCKS)).ok().as_deref()).unwrap_or_default();
+    locked.iter().any(|file| {
+        !eq(file, path)
+            && fs::metadata(root.join(file)).is_ok_and(|meta| meta.len() == bytes.len() as u64)
+            && fs::read(root.join(file)).is_ok_and(|locked| locked == bytes)
+    })
+}
+
 fn normalized(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
@@ -694,7 +718,7 @@ fn read(root: &Path, path: &str) -> Option<String> {
         .map(|bytes| normalized(&crate::regions::decode(&bytes).0))
 }
 
-fn canonical_existing(path: &Path) -> Option<PathBuf> {
+pub(crate) fn canonical_existing(path: &Path) -> Option<PathBuf> {
     let mut current = path;
     let mut rest = Vec::new();
     loop {
@@ -714,8 +738,8 @@ fn canonical_existing(path: &Path) -> Option<PathBuf> {
 }
 
 /// lock's own state and the directory git runs hooks from. No agent edit to these is
-/// legitimate.
-fn protected_dirs(root: &Path) -> Vec<PathBuf> {
+/// legitimate, and `watch` undoes what a command or other tool changed in them.
+pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
     let git = git_dir(root);
     let common = common_dir(&git);
     let mut dirs = vec![git.join("lock"), git.join("hooks"), common.join("hooks")];

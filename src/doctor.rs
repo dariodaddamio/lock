@@ -175,21 +175,13 @@ fn required_events(file: &str) -> &'static [&'static str] {
 }
 
 /// The generated hook can be installed in an agent's user configuration instead of
-/// this repository. Keep these paths aligned with each provider's own HOME rules.
+/// this repository. The paths come from `guard`, which keeps agents from changing the
+/// same files, so the two cannot drift apart.
 fn home_agent_file(agent: &str) -> Option<PathBuf> {
     match agent {
         "Claude Code" => crate::guard::claude_dir().map(|dir| dir.join("settings.json")),
-        "Codex" => std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .or_else(|| std::env::var_os("USERPROFILE"))
-                    .map(|home| PathBuf::from(home).join(".codex"))
-            })
-            .map(|dir| dir.join("hooks.json")),
-        _ => std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(|home| PathBuf::from(home).join(".cursor/hooks.json")),
+        "Codex" => crate::guard::codex_hooks(),
+        _ => crate::guard::cursor_hooks(),
     }
 }
 

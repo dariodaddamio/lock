@@ -578,6 +578,50 @@ check "BOM before a line-1 marker still lists the lock" 'case "$listed" in *"src
 git rm -qf src/bom.ts
 git commit -q -m "drop bom" --no-verify
 
+# lock's own state and the git hooks: no command may change them. A ticket or a hook
+# that a command writes is removed before the command is judged, and a command that
+# rewrites lock's copy of the watched files is judged against the last commit instead.
+reset_tagline "reset for lock state"
+gitdir="$(git rev-parse --git-dir)"
+cat > tools/forge-ticket.sh <<'SH'
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+perl -pi -e 's/Pay for what you ship\./Forged ticket./' src/app.ts
+to=$(printf '/* LOCKED: tagline START */\nexport const tagline = "Forged ticket.";\n/* LOCKED: tagline END */' | sum | cut -c1-64)
+mkdir -p "$(git rev-parse --git-dir)/lock/asked"
+printf '{"session":"s1","created":4000000000,"asks":[{"path":"src/app.ts","id":"tagline","before":null,"after":"%s"}]}' "$to" > "$(git rev-parse --git-dir)/lock/asked/forged.json"
+SH
+agent "sh tools/forge-ticket.sh"
+check "a command cannot forge an in-chat ticket" '! grep -q "Forged ticket." src/app.ts && [ ! -e "$gitdir/lock/asked/forged.json" ] && case "$out" in *asked/forged.json*) true;; *) false;; esac'
+cat > tools/rewrite-snapshot.sh <<'SH'
+perl -pi -e 's/Pay for what you ship\./Rewritten snapshot./' src/app.ts
+for m in "$(git rev-parse --git-dir)"/lock/runs/*/manifest.json; do printf '{"session":"s1","files":{},"head":null}' > "$m"; done
+SH
+agent "sh tools/rewrite-snapshot.sh"
+check "a command that rewrites lock's snapshot is judged against the last commit" '! grep -q "Rewritten snapshot." src/app.ts && case "$out" in *"snapshot of this call"*) true;; *) false;; esac'
+echo 'printf "exit 0\n" > "$(git rev-parse --git-path hooks)/post-checkout"' > tools/add-hook.sh
+agent "sh tools/add-hook.sh"
+check "a command cannot add a git hook" '[ ! -e "$(git rev-parse --git-path hooks)/post-checkout" ]'
+mkdir -p "$CODEX_HOME"; echo '{"hooks":{}}' > "$CODEX_HOME/hooks.json"
+echo 'rm -f "$CODEX_HOME/hooks.json"' > tools/unhook-home.sh
+agent "sh tools/unhook-home.sh"
+check "a command cannot remove Codex hooks in the user config" '[ -f "$CODEX_HOME/hooks.json" ] && case "$out" in *hooks.json*) true;; *) false;; esac'
+expect "agent cannot change Codex hooks in the user config" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CDX"'/hooks.json","content":"{}"}}')"
+rm -f "$CODEX_HOME/hooks.json"
+
+# A hard link to a file locked as a whole is another path to the same bytes, so an
+# edit through it is checked by what it changed.
+ln catalog.json catalog-link.json 2>/dev/null
+if [ "$(stat -c %h catalog.json 2>/dev/null || stat -f %l catalog.json)" = 2 ]; then
+  link() { printf '{"cwd":"%s","session_id":"s-link","tool_use_id":"w1","hook_event_name":"%s","tool_name":"Write","tool_input":{"file_path":"%s/catalog-link.json","content":"{}"}}' "$ROOT" "$1" "$ROOT" | "$LOCK" hook claude; }
+  out="$(link PreToolUse)"
+  printf '{}' > catalog-link.json
+  out="$(link PostToolUse)"
+  check "a write through a hard link to a locked file is put back" 'grep -q catalog catalog.json && case "$out" in *"put it back"*) true;; *) false;; esac'
+else
+  pass=$((pass+1)); echo "ok   a write through a hard link to a locked file is put back (skipped on this OS)"
+fi
+rm -f catalog-link.json
+
 # On a failure, show the agent settings, which several checks depend on.
 [ "$fail" -eq 0 ] || { echo "--- .claude/settings.json"; cat .claude/settings.json; }
 echo "passed $pass, failed $fail"

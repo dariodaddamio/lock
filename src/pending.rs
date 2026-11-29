@@ -57,14 +57,18 @@ pub fn save(
         "afterText": after.1,
     });
     // A failure to save only means the person sees no proposal to review; the block stands.
-    if fs::create_dir_all(&dir).is_ok() {
-        let _ = fs::write(dir.join(key), format!("{record:#}\n"));
+    let file = dir.join(key);
+    if fs::create_dir_all(&dir).is_ok() && fs::write(&file, format!("{record:#}\n")).is_ok() {
+        crate::watch::keep_state(root, &file);
     }
 }
 
 /// Drops a proposal that a person approved some other way.
 pub fn forget(root: &Path, path: &str, id: &str, after: Option<&str>) {
-    let _ = fs::remove_file(dir(root).join(key(path, id, after)));
+    let file = dir(root).join(key(path, id, after));
+    if fs::remove_file(&file).is_ok() {
+        crate::watch::keep_state(root, &file);
+    }
 }
 
 pub fn list(root: &Path) -> Vec<Pending> {

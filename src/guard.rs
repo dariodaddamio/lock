@@ -14,6 +14,9 @@ pub enum Kind {
     Claude,
     /// Codex `config.toml`.
     Codex,
+    /// An agent's hook file in the user configuration, Codex's or Cursor's
+    /// `hooks.json`, where the lock hook can be registered instead of the repository.
+    Hooks,
     /// A git config file.
     Git,
 }
@@ -37,6 +40,16 @@ fn codex_dir() -> Option<PathBuf> {
         .or_else(|| home().map(|home| home.join(".codex")))
 }
 
+/// Codex's hook file in the user configuration. `lock doctor` checks the same path.
+pub fn codex_hooks() -> Option<PathBuf> {
+    codex_dir().map(|dir| dir.join("hooks.json"))
+}
+
+/// Cursor's hook file in the user configuration. `lock doctor` checks the same path.
+pub fn cursor_hooks() -> Option<PathBuf> {
+    home().map(|home| home.join(".cursor").join("hooks.json"))
+}
+
 /// The guarded files outside the repository, with their kind.
 pub fn external() -> Vec<(PathBuf, Kind)> {
     let mut files = Vec::new();
@@ -46,6 +59,11 @@ pub fn external() -> Vec<(PathBuf, Kind)> {
     }
     if let Some(dir) = codex_dir() {
         files.push((dir.join("config.toml"), Kind::Codex));
+    }
+    // A hook registered in the user configuration keeps lock running as much as one
+    // in the repository does.
+    for file in [codex_hooks(), cursor_hooks()].into_iter().flatten() {
+        files.push((file, Kind::Hooks));
     }
     if let Some(home) = home() {
         files.push((home.join(".gitconfig"), Kind::Git));
@@ -87,8 +105,8 @@ pub fn weakens(kind: Kind, before: Option<&str>, after: Option<&str>) -> bool {
 }
 
 /// Agent settings are safe to edit only when the change is confined to Claude's
-/// ordinary permission choices. Hook execution, trust, and git configuration are
-/// enforcement state, so they have no agent-safe edits.
+/// ordinary permission choices. Hook execution, hook files, trust, and git
+/// configuration are enforcement state, so they have no agent-safe edits.
 pub fn safe_change(kind: Kind, before: Option<&str>, after: Option<&str>) -> bool {
     if before == after {
         return true;
@@ -113,7 +131,7 @@ pub fn safe_change(kind: Kind, before: Option<&str>, after: Option<&str>) -> boo
                 false
             }
         }
-        Kind::Codex | Kind::Git => false,
+        Kind::Codex | Kind::Hooks | Kind::Git => false,
     }
 }
 

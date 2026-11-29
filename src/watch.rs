@@ -5,14 +5,22 @@
 //! agent settings in the home folder, and git's `core.hooksPath` into the git
 //! directory. After the call, it compares them. A locked region that changed without
 //! an approval is put back, an approval record the call wrote is removed, a setting
-//! that turns hooks off is restored, and the agent is told why. A command that runs in
-//! the background keeps its copy until the turn ends and is checked then. The copies
-//! are removed when the call ends, or when the agent's turn ends.
+//! that turns hooks off is restored, and the agent is told why. lock's own state in the
+//! git directory and the git hooks are copied too, and any change the call made to them
+//! is undone before the call is judged. A command that runs in the background keeps its
+//! copy until the turn ends and is checked then. The copies are removed when the call
+//! ends, or when the agent's turn ends.
+//!
+//! The copies sit in the git directory, which the call can write. So each copy has a
+//! seal, a fingerprint of all of its files, kept outside the repository. A copy whose
+//! seal does not match, or that lost its seal or its files, tells lock nothing it can
+//! trust: lock then puts locked text back to the last commit and drops open in-chat
+//! tickets instead of judging the call against the copy.
 
 use crate::ask;
 use crate::guard;
 use crate::head;
-use crate::hook::HOOK_CONFIGS;
+use crate::hook::{HOOK_CONFIGS, canonical_existing, protected_dirs};
 use crate::install::ensure_git_hook;
 use crate::pending;
 use crate::regions::{decode, hash, regions, splice, supports_markers};
@@ -21,6 +29,7 @@ use crate::repo::{
     lock_state, parse_file_locks, violations,
 };
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -134,22 +143,90 @@ fn watched(root: &Path, pre_commit: &str) -> Result<Vec<String>, String> {
     Ok(paths)
 }
 
+/// lock's own state and the git hooks, which no agent call may change: every file in
+/// the protected folders except the snapshots, the coordination lock, and the commit
+/// hook, which is watched with the repository's files.
+fn state_files(root: &Path, dirs: &[PathBuf], pre_commit: &str) -> Vec<PathBuf> {
+    let snapshots = canonical_existing(&runs(root));
+    let skipped: Vec<PathBuf> = [
+        git_dir(root).join("lock").join("watch.lock"),
+        root.join(pre_commit),
+    ]
+    .iter()
+    .filter_map(|path| canonical_existing(path))
+    .collect();
+    let mut found = Vec::new();
+    for dir in dirs {
+        collect(dir, snapshots.as_deref(), &mut found);
+    }
+    found.retain(|path| !skipped.contains(path));
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn collect(dir: &Path, skip: Option<&Path>, found: &mut Vec<PathBuf>) {
+    if skip.is_some_and(|skip| dir.starts_with(skip)) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            collect(&path, skip, found);
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+/// The fingerprint of every file in a snapshot, or `None` when one cannot be read.
+fn seal(dir: &Path) -> Option<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.file_name())
+        .collect();
+    names.sort();
+    let mut digest = Sha256::new();
+    for name in names {
+        let bytes = fs::read(dir.join(&name)).ok()?;
+        digest.update(name.to_string_lossy().as_bytes());
+        digest.update([0]);
+        digest.update((bytes.len() as u64).to_le_bytes());
+        digest.update(&bytes);
+    }
+    Some(
+        digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
+}
+
 /// Copies the watched files before an agent command runs.
 /// A command that runs in the background reports back before it is done, so its copy
 /// stays until the turn ends and is checked then. Files that still match HEAD are not
 /// copied byte for byte; the settle step reads them from that commit instead.
 pub fn before(root: &Path, session: &str, command: &str, background: bool) -> Result<(), String> {
+    for message in sweep(root)? {
+        eprintln!("{message}");
+    }
     prune(root, None);
-    let dir = runs(root).join(key(session, command));
+    let name = key(session, command);
+    let dir = runs(root).join(&name);
     // A snapshot with the same key belongs to an earlier run of the same command that
     // never reached its after-check, such as one that failed or was interrupted on a
     // host that sends no call id. Taking a new snapshot over it would make that run's
     // changes the new baseline, so it is settled first.
-    if let Some(earlier) = Snapshot::load(dir.clone()) {
+    if let Found::Sealed(earlier) = open(root, &name) {
         if let Some(message) = settle(root, &earlier)? {
             eprintln!("{message}");
         }
-        let _ = fs::remove_dir_all(&dir);
+        discard(root, &name);
     }
     fs::create_dir_all(&dir).map_err(|error| format!("could not copy locked files: {error}"))?;
     let (pre_commit, head) = hooks_and_head(root);
@@ -191,6 +268,21 @@ pub fn before(root: &Path, session: &str, command: &str, background: bool) -> Re
         };
         external.insert(path.to_string_lossy().into_owned(), entry);
     }
+    // lock's own state and the git hooks. No agent call may change them.
+    let state_dirs = protected_dirs(root);
+    let mut state = Map::new();
+    for (index, path) in state_files(root, &state_dirs, &pre_commit)
+        .into_iter()
+        .enumerate()
+    {
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let name = format!("state-{index}");
+        fs::write(dir.join(&name), bytes)
+            .map_err(|error| format!("could not copy {}: {error}", path.display()))?;
+        state.insert(path.to_string_lossy().into_owned(), json!(name));
+    }
     let (local, global) = guard::hooks_paths(root);
     let manifest = json!({
         "session": session,
@@ -199,6 +291,11 @@ pub fn before(root: &Path, session: &str, command: &str, background: bool) -> Re
         "preCommit": pre_commit,
         "files": files,
         "external": external,
+        "state": state,
+        "stateDirs": state_dirs
+            .iter()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .collect::<Vec<_>>(),
         "hooksPath": [local, global],
         "background": background,
         "inProgress": in_progress(root),
@@ -206,12 +303,10 @@ pub fn before(root: &Path, session: &str, command: &str, background: bool) -> Re
     });
     fs::write(dir.join(MANIFEST), format!("{manifest:#}\n"))
         .map_err(|error| format!("could not copy locked files: {error}"))?;
+    let seal = seal(&dir).ok_or("could not seal the copy of locked files")?;
     fs::create_dir_all(marker_dir(root)).map_err(|error| error.to_string())?;
-    fs::write(
-        marker(root, &key(session, command)),
-        dir.to_string_lossy().as_bytes(),
-    )
-    .map_err(|error| format!("could not write command marker: {error}"))
+    fs::write(marker(root, &name), seal)
+        .map_err(|error| format!("could not write command marker: {error}"))
 }
 
 struct Snapshot {
@@ -262,42 +357,112 @@ impl Snapshot {
         let started = self.manifest.get("started").and_then(Value::as_u64);
         started.is_some_and(|at| epoch_seconds().saturating_sub(at) < STALE_SECONDS)
     }
+
+    fn name(&self) -> String {
+        self.dir
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// Writes a manifest that lock itself changed, and seals the copy again.
+    fn save(&self, root: &Path) {
+        if fs::write(self.dir.join(MANIFEST), format!("{:#}\n", self.manifest)).is_ok()
+            && let Some(seal) = seal(&self.dir)
+        {
+            let _ = fs::write(marker(root, &self.name()), seal);
+        }
+    }
 }
 
-fn snapshots(root: &Path) -> Vec<Snapshot> {
-    let Ok(entries) = fs::read_dir(runs(root)) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| Snapshot::load(entry.path()))
+/// What lock finds under one snapshot name.
+enum Found {
+    /// No copy and no seal: no call is tracked under this name.
+    Missing,
+    /// A copy that matches its seal.
+    Sealed(Snapshot),
+    /// A copy that changed, or lost its seal or its files, after lock made it.
+    Broken,
+}
+
+fn open(root: &Path, name: &str) -> Found {
+    let dir = runs(root).join(name);
+    let recorded = fs::read_to_string(marker(root, name)).ok();
+    if recorded.is_none() && !dir.exists() {
+        return Found::Missing;
+    }
+    match (recorded, Snapshot::load(dir.clone())) {
+        (Some(recorded), Some(snapshot)) if seal(&dir).as_deref() == Some(recorded.trim()) => {
+            Found::Sealed(snapshot)
+        }
+        _ => Found::Broken,
+    }
+}
+
+fn discard(root: &Path, name: &str) {
+    let _ = fs::remove_file(marker(root, name));
+    let _ = fs::remove_dir_all(runs(root).join(name));
+}
+
+/// Every snapshot name, from the copies in the git directory and from the seals.
+fn names(root: &Path) -> Vec<String> {
+    let mut found: Vec<String> = [runs(root), marker_dir(root)]
+        .iter()
+        .filter_map(|dir| fs::read_dir(dir).ok())
+        .flat_map(|entries| entries.flatten())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn sealed(root: &Path) -> Vec<Snapshot> {
+    names(root)
+        .iter()
+        .filter_map(|name| match open(root, name) {
+            Found::Sealed(snapshot) => Some(snapshot),
+            _ => None,
+        })
         .collect()
+}
+
+/// Settles every broken snapshot the only safe way, see `fail_closed`.
+fn sweep(root: &Path) -> Result<Vec<String>, String> {
+    let mut messages = Vec::new();
+    for name in names(root) {
+        if let Found::Broken = open(root, &name) {
+            discard(root, &name);
+            messages.push(fail_closed(root)?);
+        }
+    }
+    Ok(messages)
 }
 
 /// Removes copies that are stale, and with a session, every copy of that session. An
 /// agent's turn has ended, so none of its commands is still running.
 pub fn prune(root: &Path, session: Option<&str>) {
-    for snapshot in snapshots(root) {
+    for snapshot in sealed(root) {
         if !snapshot.fresh() || session.is_some_and(|id| snapshot.field("session") == Some(id)) {
-            if let Some(name) = snapshot.dir.file_name() {
-                let _ = fs::remove_file(marker(root, &name.to_string_lossy()));
-            }
-            let _ = fs::remove_dir_all(&snapshot.dir);
+            discard(root, &snapshot.name());
         }
     }
 }
 
 /// Copies of agent commands that are running now.
 fn running(root: &Path) -> Vec<Snapshot> {
-    snapshots(root)
-        .into_iter()
-        .filter(Snapshot::fresh)
-        .collect()
+    sealed(root).into_iter().filter(Snapshot::fresh).collect()
 }
 
-/// Whether an agent command may be running in this repository now.
+/// Whether an agent command may be running in this repository now. A broken copy
+/// counts, because its command may still be running.
 pub fn agent_running(root: &Path) -> bool {
-    !running(root).is_empty()
+    names(root).iter().any(|name| match open(root, name) {
+        Found::Sealed(snapshot) => snapshot.fresh(),
+        Found::Broken => true,
+        Found::Missing => false,
+    })
 }
 
 /// Adds a record that a person approved to every running copy, so the check after an
@@ -318,10 +483,42 @@ pub fn keep(root: &Path, file: &str) {
         {
             files.insert(file.to_string(), json!(name));
         }
-        let _ = fs::write(
-            snapshot.dir.join(MANIFEST),
-            format!("{:#}\n", snapshot.manifest),
-        );
+        snapshot.save(root);
+    }
+}
+
+/// Adds a change that lock itself made to its own state, such as an in-chat ticket or
+/// a pending proposal, to every running copy, so the check after an agent command does
+/// not undo it as the command's own work.
+pub fn keep_state(root: &Path, file: &Path) {
+    let Some(file) = canonical_existing(file) else {
+        return;
+    };
+    let path = file.to_string_lossy().into_owned();
+    let bytes = fs::read(&file).ok();
+    for mut snapshot in running(root) {
+        let entry = match &bytes {
+            Some(bytes) => {
+                let name = format!("state-kept-{}", &hash(path.as_bytes())[..12]);
+                if fs::write(snapshot.dir.join(&name), bytes).is_err() {
+                    continue;
+                }
+                Some(json!(name))
+            }
+            None => None,
+        };
+        let Some(state) = snapshot
+            .manifest
+            .get_mut("state")
+            .and_then(Value::as_object_mut)
+        else {
+            continue;
+        };
+        match entry {
+            Some(entry) => state.insert(path.clone(), entry),
+            None => state.remove(&path),
+        };
+        snapshot.save(root);
     }
 }
 
@@ -409,21 +606,13 @@ impl Judge<'_> {
 /// when lock put something back.
 /// At the end of a turn: checks each background command of the session.
 pub fn settle_background(root: &Path, session: &str) -> Result<Option<String>, String> {
-    let mut messages = Vec::new();
-    for snapshot in snapshots(root) {
+    let mut messages = sweep(root)?;
+    for snapshot in sealed(root) {
         if snapshot.field("session") != Some(session) {
             continue;
         }
         let result = settle(root, &snapshot);
-        let _ = fs::remove_file(marker(
-            root,
-            &snapshot
-                .dir
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy(),
-        ));
-        let _ = fs::remove_dir_all(&snapshot.dir);
+        discard(root, &snapshot.name());
         messages.extend(result?);
     }
     Ok((!messages.is_empty()).then(|| {
@@ -437,31 +626,44 @@ pub fn settle_background(root: &Path, session: &str) -> Result<Option<String>, S
 
 pub fn after(root: &Path, session: &str, command: &str) -> Result<Option<String>, String> {
     let snapshot_key = key(session, command);
-    let path = marker(root, &snapshot_key);
-    let Some(snapshot) = Snapshot::load(runs(root).join(&snapshot_key)) else {
-        let result = if path.exists() {
-            recover_deleted(root)
-        } else {
-            Ok(None)
-        };
-        let _ = fs::remove_file(path);
-        return result;
+    let snapshot = match open(root, &snapshot_key) {
+        Found::Missing => return Ok(None),
+        Found::Broken => {
+            discard(root, &snapshot_key);
+            return fail_closed(root).map(Some);
+        }
+        Found::Sealed(snapshot) => snapshot,
     };
     let result = settle(root, &snapshot);
     let result = match result {
-        Err(error) => recover_deleted(root).map(|message| {
+        Err(error) => recover_deleted(root).map(|restored| {
             Some(format!(
                 "{}\n\nlock could not read its snapshot: {error}",
-                message.unwrap_or_else(|| {
-                    "lock could not verify this call against its original snapshot".into()
-                })
+                restored.map_or_else(
+                    || "lock could not verify this call against its original snapshot".into(),
+                    |list| format!("lock put the locked text back to the last commit: {list}.")
+                )
             ))
         }),
         other => other,
     };
-    let _ = fs::remove_file(path);
-    let _ = fs::remove_dir_all(&snapshot.dir);
+    discard(root, &snapshot_key);
     result
+}
+
+/// A snapshot that changed or went missing during a call cannot say what the call
+/// changed, so lock assumes the worst: locked text that no approval covers goes back
+/// to the last commit, open in-chat tickets are dropped, and the commit hook is put
+/// back. Nothing the call wrote is trusted.
+fn fail_closed(root: &Path) -> Result<String, String> {
+    let restored = recover_deleted(root)?;
+    ask::drop_tickets(root);
+    Ok(format!(
+        "lock: its snapshot of this call was changed or deleted while the call ran, so lock cannot tell what the call changed. It dropped open approval prompts and put locked text that no approval covers back to the last commit{}. Do not touch lock's files in the git directory. Ask the user to run `lock check`.",
+        restored
+            .map(|list| format!(" ({list})"))
+            .unwrap_or_default()
+    ))
 }
 
 fn recover_deleted(root: &Path) -> Result<Option<String>, String> {
@@ -486,19 +688,75 @@ fn recover_deleted(root: &Path) -> Result<Option<String>, String> {
         restored.push(format!("{} :: {}", problem.before.path, problem.before.id));
     }
     ensure_git_hook(root)?;
-    if restored.is_empty() {
-        return Ok(None);
+    Ok((!restored.is_empty()).then(|| restored.join(", ")))
+}
+
+/// Puts lock's own state and the git hooks back as the snapshot has them. It runs
+/// before anything is judged, so a ticket or a record that the call wrote grants
+/// nothing. Returns what it put back.
+fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String> {
+    let recorded = snapshot
+        .manifest
+        .get("state")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let dirs: Vec<PathBuf> = snapshot
+        .manifest
+        .get("stateDirs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(PathBuf::from)
+        .collect();
+    let pre_commit = snapshot.field("preCommit").unwrap_or_default();
+    let mut paths = state_files(root, &dirs, pre_commit);
+    paths.extend(recorded.keys().map(PathBuf::from));
+    paths.sort();
+    paths.dedup();
+    let base = canonical_existing(root).unwrap_or_else(|| root.to_path_buf());
+    let mut changed = Vec::new();
+    for path in paths {
+        let key = path.to_string_lossy();
+        let before = recorded
+            .get(key.as_ref())
+            .and_then(Value::as_str)
+            .map(|name| fs::read(snapshot.dir.join(name)))
+            .transpose()
+            .map_err(|error| format!("could not read snapshot copy of {key}: {error}"))?;
+        let now = fs::read(&path).ok();
+        if before == now {
+            continue;
+        }
+        match &before {
+            Some(bytes) => {
+                if let Some(dir) = path.parent() {
+                    let _ = fs::create_dir_all(dir);
+                }
+                fs::write(&path, bytes)
+            }
+            None => fs::remove_file(&path),
+        }
+        .map_err(|error| format!("could not restore {key}: {error}"))?;
+        let shown = path.strip_prefix(&base).unwrap_or(&path);
+        changed.push(shown.to_string_lossy().replace('\\', "/"));
     }
-    Ok(Some(format!(
-        "lock: its own copies were deleted during the command, so lock put the locked text back to the last commit: {}.",
-        restored.join(", ")
-    )))
+    Ok(changed)
 }
 
 fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
+    // lock's own state goes back first, whatever else the call did.
+    let state = restore_state(root, snapshot)?;
+    let state_note = (!state.is_empty()).then(|| {
+        format!(
+            "lock: this command changed {}, which holds lock's own state or the git hooks, so lock put it back. Do not touch these files.",
+            state.join(", ")
+        )
+    });
     if snapshot.manifest.get("inProgress") == Some(&Value::Bool(true)) && in_progress(root) {
         // A merge or rebase stopped on a conflict; the commit hook judges the result.
-        return Ok(None);
+        return Ok(state_note);
     }
     let mut undone: Vec<String> = Vec::new();
     let mut put_back: Vec<(String, String)> = Vec::new();
@@ -773,7 +1031,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         let _ = git(root, &args);
     }
 
-    if undone.is_empty() && put_back.is_empty() {
+    if undone.is_empty() && put_back.is_empty() && state_note.is_none() {
         return Ok(head_note);
     }
     let mut lines = Vec::new();
@@ -804,6 +1062,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             brought_back.join(", ")
         ));
     }
+    lines.extend(state_note);
     if let Some(note) = head_note {
         lines.insert(0, note);
     }
