@@ -578,6 +578,97 @@ check "BOM before a line-1 marker still lists the lock" 'case "$listed" in *"src
 git rm -qf src/bom.ts
 git commit -q -m "drop bom" --no-verify
 
+# lock's own state and the git hooks: no command may change them. A ticket or a hook
+# that a command writes is removed before the command is judged, and a command that
+# rewrites lock's copy of the watched files is judged against the last commit instead.
+reset_tagline "reset for lock state"
+gitdir="$(git rev-parse --git-dir)"
+cat > tools/forge-ticket.sh <<'SH'
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+perl -pi -e 's/Pay for what you ship\./Forged ticket./' src/app.ts
+to=$(printf '/* LOCKED: tagline START */\nexport const tagline = "Forged ticket.";\n/* LOCKED: tagline END */' | sum | cut -c1-64)
+mkdir -p "$(git rev-parse --git-dir)/lock/asked"
+printf '{"session":"s1","created":4000000000,"asks":[{"path":"src/app.ts","id":"tagline","before":null,"after":"%s"}]}' "$to" > "$(git rev-parse --git-dir)/lock/asked/forged.json"
+SH
+agent "sh tools/forge-ticket.sh"
+check "a command cannot forge an in-chat ticket" '! grep -q "Forged ticket." src/app.ts && [ ! -e "$gitdir/lock/asked/forged.json" ] && case "$out" in *asked/forged.json*) true;; *) false;; esac'
+cat > tools/rewrite-snapshot.sh <<'SH'
+perl -pi -e 's/Pay for what you ship\./Rewritten snapshot./' src/app.ts
+for m in "$(git rev-parse --git-dir)"/lock/runs/*/manifest.json; do printf '{"session":"s1","files":{},"head":null}' > "$m"; done
+SH
+agent "sh tools/rewrite-snapshot.sh"
+check "a command that rewrites lock's snapshot is judged against the last commit" '! grep -q "Rewritten snapshot." src/app.ts && case "$out" in *"snapshot of this call"*) true;; *) false;; esac'
+echo 'printf "exit 0\n" > "$(git rev-parse --git-path hooks)/post-checkout"' > tools/add-hook.sh
+agent "sh tools/add-hook.sh"
+check "a command cannot add a git hook" '[ ! -e "$(git rev-parse --git-path hooks)/post-checkout" ]'
+mkdir -p "$CODEX_HOME"; echo '{"hooks":{}}' > "$CODEX_HOME/hooks.json"
+echo 'rm -f "$CODEX_HOME/hooks.json"' > tools/unhook-home.sh
+agent "sh tools/unhook-home.sh"
+check "a command cannot remove Codex hooks in the user config" '[ -f "$CODEX_HOME/hooks.json" ] && case "$out" in *hooks.json*) true;; *) false;; esac'
+expect "agent cannot change Codex hooks in the user config" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CDX"'/hooks.json","content":"{}"}}')"
+rm -f "$CODEX_HOME/hooks.json"
+
+# A hard link to a file locked as a whole is another path to the same bytes, so an
+# edit through it is checked by what it changed.
+ln catalog.json catalog-link.json 2>/dev/null
+if [ "$(stat -c %h catalog.json 2>/dev/null || stat -f %l catalog.json)" = 2 ]; then
+  link() { printf '{"cwd":"%s","session_id":"s-link","tool_use_id":"w1","hook_event_name":"%s","tool_name":"Write","tool_input":{"file_path":"%s/catalog-link.json","content":"{}"}}' "$ROOT" "$1" "$ROOT" | "$LOCK" hook claude; }
+  out="$(link PreToolUse)"
+  printf '{}' > catalog-link.json
+  out="$(link PostToolUse)"
+  check "a write through a hard link to a locked file is put back" 'grep -q catalog catalog.json && case "$out" in *"put it back"*) true;; *) false;; esac'
+else
+  pass=$((pass+1)); echo "ok   a write through a hard link to a locked file is put back (skipped on this OS)"
+fi
+rm -f catalog-link.json
+mkdir -p sub; git init -q sub
+ln catalog.json catalog-link.json 2>/dev/null
+if [ "$(stat -c %h catalog.json 2>/dev/null || stat -f %l catalog.json)" = 2 ]; then
+  nested_link() { printf '{"cwd":"%s/sub","session_id":"s-link","tool_use_id":"w2","hook_event_name":"%s","tool_name":"Write","tool_input":{"file_path":"%s/catalog-link.json","content":"{}"}}' "$ROOT" "$1" "$ROOT" | "$LOCK" hook claude; }
+  out="$(nested_link PreToolUse)"
+  printf '{}' > catalog-link.json
+  out="$(nested_link PostToolUse)"
+  check "a write through a hard link from a nested repository is put back" 'grep -q catalog catalog.json && case "$out" in *"put it back"*) true;; *) false;; esac'
+else
+  pass=$((pass+1)); echo "ok   a write through a hard link from a nested repository is put back (skipped on this OS)"
+fi
+rm -f catalog-link.json; rm -rf sub
+
+# A hooks folder inside the working tree, as core.hooksPath=.githooks sets up, holds
+# tracked hooks. A pull or a checkout that updates them is git's work and stays; a
+# change that no commit has is undone.
+HOOKED="$(mktemp -d)"
+(
+  cd "$HOOKED" || exit 1
+  git init -q -b main origin; cd origin
+  git config user.name tester; git config user.email t@example.com
+  mkdir -p .githooks src
+  printf '#!/bin/sh\nlock check --staged || exit $?\n' > .githooks/pre-commit
+  printf '#!/bin/sh\necho merged\n' > .githooks/post-merge
+  printf '/* LOCKED: tagline START */\nexport const tagline = "Hooked.";\n/* LOCKED: tagline END */\n' > src/app.ts
+  git add -A; git commit -qm init --no-verify
+)
+git clone -q "$HOOKED/origin" "$HOOKED/clone"
+git -C "$HOOKED/clone" config core.hooksPath .githooks
+git -C "$HOOKED/clone" config user.name tester; git -C "$HOOKED/clone" config user.email t@example.com
+HROOT="$(cd "$HOOKED/clone" && (pwd -W 2>/dev/null || pwd))"
+hooked() { out="$(printf '{"cwd":"%s","session_id":"s-hooked","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"}}' "$HROOT" "$1" | "$LOCK" hook claude)"; [ -z "$out" ] || return 1; (cd "$HOOKED/clone" && sh -c "$1") >/dev/null 2>&1; out="$(printf '{"cwd":"%s","session_id":"s-hooked","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"%s"}}' "$HROOT" "$1" | "$LOCK" hook claude)"; }
+(
+  cd "$HOOKED/origin" || exit 1
+  printf '#!/bin/sh\nlock check --staged || exit $?\necho updated\n' > .githooks/pre-commit
+  printf '#!/bin/sh\necho merged again\n' > .githooks/post-merge
+  git commit -qam "update hooks" --no-verify
+)
+hooked "git pull -q"
+check "a pull that updates tracked hooks keeps them" 'grep -q updated "$HOOKED/clone/.githooks/pre-commit" && grep -q "merged again" "$HOOKED/clone/.githooks/post-merge" && [ -z "$out" ]'
+hooked "git checkout -q -b older HEAD~1"
+check "a checkout that moves tracked hooks keeps them" '! grep -q updated "$HOOKED/clone/.githooks/pre-commit" && ! grep -q "merged again" "$HOOKED/clone/.githooks/post-merge" && [ -z "$out" ]'
+hooked "git checkout -q main"
+echo 'printf "exit 0\n" >> .githooks/pre-commit; printf "exit 0\n" >> .githooks/post-merge; printf "exit 0\n" > .githooks/post-checkout' > "$HOOKED/clone/disarm.sh"
+hooked "sh disarm.sh"
+check "a hook change that no commit has is undone" '! grep -q "exit 0" "$HOOKED/clone/.githooks/pre-commit" && ! grep -q "exit 0" "$HOOKED/clone/.githooks/post-merge" && [ ! -e "$HOOKED/clone/.githooks/post-checkout" ] && case "$out" in *post-checkout*) true;; *) false;; esac'
+rm -rf "$HOOKED"
+
 # On a failure, show the agent settings, which several checks depend on.
 [ "$fail" -eq 0 ] || { echo "--- .claude/settings.json"; cat .claude/settings.json; }
 echo "passed $pass, failed $fail"

@@ -28,14 +28,30 @@ lock covers and what it does not.
 - Another agent host, or a worktree where nobody ran `lock install`, is not
   guarded at edit time. Once those hooks exist, the commit check and CI still
   apply.
+- `lock` keeps its copy of the files a command may change in the git directory,
+  where the command could change it too, so each copy has a fingerprint kept in
+  the temp folder. When a copy no longer matches its fingerprint, `lock` puts
+  locked text back to the last commit instead of trusting the copy. A command
+  written against `lock`'s own files that rewrites both the copy and its
+  fingerprint, or deletes both, is not caught when it runs. The changed locked
+  text still cannot be committed without your approval.
 
 ## Only CI (or review) catches these
 
+- The hooks and the commit check run whichever `lock` comes first on the PATH.
+  A different program named `lock` earlier on the PATH, such as one an agent put
+  there, is not detected, and it can let every change through. `lock doctor`
+  prints the path of the `lock` that your shell runs. The `lock check` job in CI
+  installs its own copy.
 - Changes made between tool calls, such as by a leftover process, another hook,
   or a person, become the next baseline. The next PreToolUse snapshot sees the new
   bytes as the starting point. Only the commit check and CI catch them.
-- A `git push` inside an agent command cannot be undone on the remote. CI after
-  the fact is the only net.
+- A `git push` inside an agent command cannot be undone on the remote. `lock`
+  undoes the local commit after the command, but the pushed commit stays on the
+  remote. The remote branch is protected only when the `lock check` CI job is a
+  required status check on that branch, so that a pull request with the change
+  cannot merge. A push to a branch without that rule, or a direct push to an
+  unprotected main branch, lands.
 - An agent that fakes a terminal and runs `lock approve` from a detached process
   outside any tracked tool call gets past the interactive approval check. Code
   owner review of `.locks/` on the protected branch is what stops a forged record
@@ -46,8 +62,26 @@ lock covers and what it does not.
 A command that returns locked text to its committed state, such as `git checkout`
 or `git stash`, is not undone, so an agent can discard an edit to locked text that
 you have not committed yet, as with any other file. While a merge or a rebase
-stops on a conflict, `lock` does not undo changes, and the commit hook checks the
-result.
+that was already stopped on a conflict before the agent's tool call is still in
+progress, `lock` does not undo changes, and the commit hook checks the result. A
+merge that the agent itself starts gets no such exception, because `lock` cannot
+tell it apart from a faked one: if it stops on a conflict in locked text or in a
+tracked hook, `lock` puts those files back, the merge stays in progress, and you
+resolve it.
+
+The git hooks folder follows the same rule. When `core.hooksPath` points to a
+folder inside the repository, such as `.githooks`, its hooks are tracked files,
+and a pull, checkout, or merge that leaves a hook exactly as the new HEAD has it is
+not undone. The commit hook may change this way too, as long as it keeps every
+`# lock` line it had. Any other change to the hooks folder, such as a hook that no commit
+has, is undone. So an agent that commits a changed hook while skipping the commit
+hook keeps that change. It shows up in the pull request for review, and CI still
+checks locked text.
+
+Husky 9 generates its hooks in `.husky/_` as untracked files and points
+`core.hooksPath` there. `lock` cannot tell husky's files from ones an agent wrote,
+so an agent command such as `npm install` that creates or changes them, or that
+sets `core.hooksPath`, is undone. Run that setup yourself.
 
 Approval in the Claude Code chat trusts Claude Code's edit prompt. Auto permission
 mode is not an approval path because a classifier could answer the prompt without

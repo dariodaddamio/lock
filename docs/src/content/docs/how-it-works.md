@@ -60,12 +60,16 @@ back before it is done, so `lock` checks it again when the turn ends.
 The same check guards everything that decides whether `lock` runs at all. An agent
 cannot write an approval record, remove a whole-file lock, change or remove the
 lock hook entries, turn hooks off in its own settings in the repository or in your
-home folder, distrust the Codex hooks, or point git's `core.hooksPath` away from the
-commit check. An edit that would do one of these is refused, and a command that did
-is undone. A command that changes the commit hook in any way, commits locked text
-without approval while skipping the hook, or deletes the copies that `lock` keeps
-while it runs is undone too: its commits are reset with their changes kept, and the
-locked text goes back to its last approved state. Paths are compared the way the
+home folder, change or remove a hook file in your home folder, distrust the Codex
+hooks, or point git's `core.hooksPath` away from the commit check. An edit that
+would do one of these is refused, and a command that did is undone. `lock`'s own
+state in `.git/lock/`, such as open in-chat approval prompts, and the git hooks
+folder work the same way: a command's change to them is undone before the command
+is judged. A command that changes the commit hook in any way, commits locked text
+without approval while skipping the hook, or changes or deletes the copies that
+`lock` keeps while it runs is undone too: its commits are reset with their changes
+kept, and the locked text goes back to its last approved state. An edit through a
+hard link to a file locked as a whole is checked after it runs, like a command. Paths are compared the way the
 file system compares them, so a different case or a symbolic link does not lead
 around a lock, and files that are not valid UTF-8 are compared and restored byte for
 byte.
