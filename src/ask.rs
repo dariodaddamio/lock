@@ -184,6 +184,7 @@ pub fn retried(root: &Path, session: &str, asks: &[Ask]) -> Result<bool, String>
     }
     let mark = refused(root).join(format!("{}.json", &hash(key.as_bytes())[..16]));
     if fs::remove_file(&mark).is_ok() {
+        watch::keep_state(root, &mark);
         return Ok(true);
     }
     fs::create_dir_all(refused(root)).map_err(|error| error.to_string())?;
@@ -192,6 +193,7 @@ pub fn retried(root: &Path, session: &str, asks: &[Ask]) -> Result<bool, String>
         format!("{:#}\n", json!({ "created": epoch_seconds() })),
     )
     .map_err(|error| error.to_string())?;
+    watch::keep_state(root, &mark);
     Ok(false)
 }
 
@@ -207,7 +209,10 @@ pub fn save(root: &Path, session: &str, call: &str, asks: &[Ask]) -> Result<(), 
         })).collect::<Vec<_>>(),
     });
     fs::create_dir_all(tickets(root)).map_err(|error| error.to_string())?;
-    fs::write(ticket(root, call), format!("{record:#}\n")).map_err(|error| error.to_string())
+    let file = ticket(root, call);
+    fs::write(&file, format!("{record:#}\n")).map_err(|error| error.to_string())?;
+    watch::keep_state(root, &file);
+    Ok(())
 }
 
 /// A lock's state on disk, fingerprinted the way the hook fingerprints a proposal.
@@ -255,6 +260,7 @@ pub fn confirm(root: &Path, call: &str) -> Result<Option<String>, String> {
     }
     // Drop the ticket only after approvals are on disk (or none matched).
     let _ = fs::remove_file(&file);
+    watch::keep_state(root, &file);
     if recorded.is_empty() {
         return Ok(None);
     }
@@ -313,7 +319,14 @@ pub fn prune(root: &Path, session: &str) {
                 .unwrap_or(0);
             if mine || epoch_seconds().saturating_sub(created) > STALE_SECONDS {
                 let _ = fs::remove_file(entry.path());
+                watch::keep_state(root, &entry.path());
             }
         }
     }
+}
+
+/// Removes every open ticket. lock does this when it cannot trust what a call did to
+/// its state; a person whose prompt was open is asked again.
+pub fn drop_tickets(root: &Path) {
+    let _ = fs::remove_dir_all(tickets(root));
 }

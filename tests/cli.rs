@@ -279,3 +279,154 @@ fn doctor_only_warns_for_an_agent_that_is_not_in_use() {
     assert_eq!(run.status.code(), Some(0), "{out}");
     assert!(out.contains("WARN  .codex/hooks.json is missing"), "{out}");
 }
+
+/// A committed repository with lock installed, and an empty home folder for it.
+fn installed_repo_and_home(name: &str) -> (PathBuf, PathBuf) {
+    let dir = marked_repo();
+    lock(&dir, &["install"]);
+    for args in [
+        &["add", "-A"][..],
+        &["commit", "-qm", "init", "--no-verify"],
+    ] {
+        Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+    }
+    let home = std::env::temp_dir().join(format!("lock-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    (dir, home)
+}
+
+/// Runs the Claude Code hook with one payload, as an agent with `home` would.
+fn hook_at_home(dir: &Path, home: &Path, payload: &serde_json::Value) -> String {
+    use std::io::Write;
+    let mut child = Command::new(BIN)
+        .args(["hook", "claude"])
+        .current_dir(dir)
+        .env("PATH", with_path(&bin_dir()))
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
+        .env("CODEX_HOME", home.join(".codex"))
+        .env_remove("CI")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    text(&child.wait_with_output().unwrap())
+}
+
+fn shell(dir: &Path, event: &str, command: &str) -> serde_json::Value {
+    serde_json::json!({
+        "cwd": dir,
+        "session_id": "s1",
+        "tool_use_id": "c1",
+        "hook_event_name": event,
+        "tool_name": "Bash",
+        "tool_input": { "command": command },
+    })
+}
+
+fn tagline(dir: &Path) -> String {
+    fs::read_to_string(dir.join("src/app.ts")).unwrap()
+}
+
+#[test]
+fn a_command_cannot_remove_hook_files_in_the_user_config() {
+    let (dir, home) = installed_repo_and_home("user-hooks");
+    let codex = home.join(".codex/hooks.json");
+    let cursor = home.join(".cursor/hooks.json");
+    for file in [&codex, &cursor] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "{\"hooks\":{\"Stop\":[]}}\n").unwrap();
+    }
+    hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "rm hooks"));
+    fs::remove_file(&codex).unwrap();
+    fs::write(&cursor, "{}").unwrap();
+    let out = hook_at_home(&dir, &home, &shell(&dir, "PostToolUse", "rm hooks"));
+    assert!(out.contains("hooks.json"), "{out}");
+    for file in [&codex, &cursor] {
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            "{\"hooks\":{\"Stop\":[]}}\n"
+        );
+    }
+}
+
+#[test]
+fn an_edit_to_a_hook_file_in_the_user_config_is_refused() {
+    let (dir, home) = installed_repo_and_home("user-hooks-edit");
+    for file in [".codex/hooks.json", ".cursor/hooks.json"] {
+        let path = home.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let out = hook_at_home(
+            &dir,
+            &home,
+            &serde_json::json!({
+                "cwd": dir,
+                "tool_name": "Write",
+                "tool_input": { "file_path": path, "content": "{}" },
+            }),
+        );
+        assert!(out.contains("\"deny\""), "{file}: {out}");
+    }
+}
+
+#[test]
+fn a_command_cannot_forge_an_in_chat_ticket() {
+    let (dir, home) = installed_repo_and_home("forged-ticket");
+    hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "forge"));
+    let changed = tagline(&dir).replace("Pay for what you ship.", "Forged.");
+    fs::write(dir.join("src/app.ts"), &changed).unwrap();
+    let region = "/* LOCKED: tagline START */\nexport const tagline = \"Forged.\";\n/* LOCKED: tagline END */";
+    let ticket = serde_json::json!({
+        "session": "s1",
+        "created": 4_000_000_000u64,
+        "asks": [{ "path": "src/app.ts", "id": "tagline", "before": null,
+                   "after": lock_hash(region) }],
+    });
+    let asked = dir.join(".git/lock/asked");
+    fs::create_dir_all(&asked).unwrap();
+    fs::write(asked.join("forged.json"), ticket.to_string()).unwrap();
+    let out = hook_at_home(&dir, &home, &shell(&dir, "PostToolUse", "forge"));
+    assert!(tagline(&dir).contains("Pay for what you ship."), "{out}");
+    assert!(!asked.join("forged.json").exists(), "{out}");
+    assert!(out.contains("put it back"), "{out}");
+}
+
+#[test]
+fn a_command_that_rewrites_its_snapshot_fails_closed() {
+    let (dir, home) = installed_repo_and_home("rewritten-snapshot");
+    hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "rewrite"));
+    let changed = tagline(&dir).replace("Pay for what you ship.", "Tampered.");
+    fs::write(dir.join("src/app.ts"), changed).unwrap();
+    for entry in fs::read_dir(dir.join(".git/lock/runs")).unwrap() {
+        fs::write(
+            entry.unwrap().path().join("manifest.json"),
+            "{\"session\":\"s1\",\"files\":{},\"head\":null}",
+        )
+        .unwrap();
+    }
+    let out = hook_at_home(&dir, &home, &shell(&dir, "PostToolUse", "rewrite"));
+    assert!(tagline(&dir).contains("Pay for what you ship."), "{out}");
+    assert!(out.contains("snapshot of this call was changed"), "{out}");
+}
+
+/// The fingerprint lock gives a region, as `sha256sum` prints it.
+fn lock_hash(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}

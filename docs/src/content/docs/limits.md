@@ -28,14 +28,30 @@ lock covers and what it does not.
 - Another agent host, or a worktree where nobody ran `lock install`, is not
   guarded at edit time. Once those hooks exist, the commit check and CI still
   apply.
+- `lock` keeps its copy of the files a command may change in the git directory,
+  where the command could change it too, so each copy has a fingerprint kept in
+  the temp folder. When a copy no longer matches its fingerprint, `lock` puts
+  locked text back to the last commit instead of trusting the copy. A command
+  written against `lock`'s own files that rewrites both the copy and its
+  fingerprint, or deletes both, is not caught when it runs. The changed locked
+  text still cannot be committed without your approval.
 
 ## Only CI (or review) catches these
 
+- The hooks and the commit check run whichever `lock` comes first on the PATH.
+  A different program named `lock` earlier on the PATH, such as one an agent put
+  there, is not detected, and it can let every change through. `lock doctor`
+  prints the path of the `lock` that your shell runs. The `lock check` job in CI
+  installs its own copy.
 - Changes made between tool calls, such as by a leftover process, another hook,
   or a person, become the next baseline. The next PreToolUse snapshot sees the new
   bytes as the starting point. Only the commit check and CI catch them.
-- A `git push` inside an agent command cannot be undone on the remote. CI after
-  the fact is the only net.
+- A `git push` inside an agent command cannot be undone on the remote. `lock`
+  undoes the local commit after the command, but the pushed commit stays on the
+  remote. The remote branch is protected only when the `lock check` CI job is a
+  required status check on that branch, so that a pull request with the change
+  cannot merge. A push to a branch without that rule, or a direct push to an
+  unprotected main branch, lands.
 - An agent that fakes a terminal and runs `lock approve` from a detached process
   outside any tracked tool call gets past the interactive approval check. Code
   owner review of `.locks/` on the protected branch is what stops a forged record
