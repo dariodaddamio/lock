@@ -112,11 +112,14 @@ pub enum Outcome {
 
 pub fn run(host: Host) -> i32 {
     let mut input = String::new();
+    // Windows PowerShell puts a UTF-8 byte-order mark in front of text it pipes to a
+    // command, and agents can run hooks through it, so the mark is not part of the JSON.
     let decision = std::io::stdin()
         .read_to_string(&mut input)
         .map_err(|error| format!("could not read the hook input: {error}"))
         .and_then(|_| {
-            let payload = serde_json::from_str::<Value>(&input)
+            let input = input.strip_prefix('\u{feff}').unwrap_or(&input);
+            let payload = serde_json::from_str::<Value>(input)
                 .map_err(|_| "the hook input is not JSON".to_string())?;
             if is_pre_event(&payload) {
                 watchdog(host);
