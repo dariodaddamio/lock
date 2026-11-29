@@ -621,6 +621,53 @@ else
   pass=$((pass+1)); echo "ok   a write through a hard link to a locked file is put back (skipped on this OS)"
 fi
 rm -f catalog-link.json
+mkdir -p sub; git init -q sub
+ln catalog.json catalog-link.json 2>/dev/null
+if [ "$(stat -c %h catalog.json 2>/dev/null || stat -f %l catalog.json)" = 2 ]; then
+  nested_link() { printf '{"cwd":"%s/sub","session_id":"s-link","tool_use_id":"w2","hook_event_name":"%s","tool_name":"Write","tool_input":{"file_path":"%s/catalog-link.json","content":"{}"}}' "$ROOT" "$1" "$ROOT" | "$LOCK" hook claude; }
+  out="$(nested_link PreToolUse)"
+  printf '{}' > catalog-link.json
+  out="$(nested_link PostToolUse)"
+  check "a write through a hard link from a nested repository is put back" 'grep -q catalog catalog.json && case "$out" in *"put it back"*) true;; *) false;; esac'
+else
+  pass=$((pass+1)); echo "ok   a write through a hard link from a nested repository is put back (skipped on this OS)"
+fi
+rm -f catalog-link.json; rm -rf sub
+
+# A hooks folder inside the working tree, as core.hooksPath=.githooks sets up, holds
+# tracked hooks. A pull or a checkout that updates them is git's work and stays; a
+# change that no commit has is undone.
+HOOKED="$(mktemp -d)"
+(
+  cd "$HOOKED" || exit 1
+  git init -q -b main origin; cd origin
+  git config user.name tester; git config user.email t@example.com
+  mkdir -p .githooks src
+  printf '#!/bin/sh\nlock check --staged || exit $?\n' > .githooks/pre-commit
+  printf '#!/bin/sh\necho merged\n' > .githooks/post-merge
+  printf '/* LOCKED: tagline START */\nexport const tagline = "Hooked.";\n/* LOCKED: tagline END */\n' > src/app.ts
+  git add -A; git commit -qm init --no-verify
+)
+git clone -q "$HOOKED/origin" "$HOOKED/clone"
+git -C "$HOOKED/clone" config core.hooksPath .githooks
+git -C "$HOOKED/clone" config user.name tester; git -C "$HOOKED/clone" config user.email t@example.com
+HROOT="$(cd "$HOOKED/clone" && (pwd -W 2>/dev/null || pwd))"
+hooked() { out="$(printf '{"cwd":"%s","session_id":"s-hooked","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"}}' "$HROOT" "$1" | "$LOCK" hook claude)"; [ -z "$out" ] || return 1; (cd "$HOOKED/clone" && sh -c "$1") >/dev/null 2>&1; out="$(printf '{"cwd":"%s","session_id":"s-hooked","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"%s"}}' "$HROOT" "$1" | "$LOCK" hook claude)"; }
+(
+  cd "$HOOKED/origin" || exit 1
+  printf '#!/bin/sh\nlock check --staged || exit $?\necho updated\n' > .githooks/pre-commit
+  printf '#!/bin/sh\necho merged again\n' > .githooks/post-merge
+  git commit -qam "update hooks" --no-verify
+)
+hooked "git pull -q"
+check "a pull that updates tracked hooks keeps them" 'grep -q updated "$HOOKED/clone/.githooks/pre-commit" && grep -q "merged again" "$HOOKED/clone/.githooks/post-merge" && [ -z "$out" ]'
+hooked "git checkout -q -b older HEAD~1"
+check "a checkout that moves tracked hooks keeps them" '! grep -q updated "$HOOKED/clone/.githooks/pre-commit" && ! grep -q "merged again" "$HOOKED/clone/.githooks/post-merge" && [ -z "$out" ]'
+hooked "git checkout -q main"
+echo 'printf "exit 0\n" >> .githooks/pre-commit; printf "exit 0\n" >> .githooks/post-merge; printf "exit 0\n" > .githooks/post-checkout' > "$HOOKED/clone/disarm.sh"
+hooked "sh disarm.sh"
+check "a hook change that no commit has is undone" '! grep -q "exit 0" "$HOOKED/clone/.githooks/pre-commit" && ! grep -q "exit 0" "$HOOKED/clone/.githooks/post-merge" && [ ! -e "$HOOKED/clone/.githooks/post-checkout" ] && case "$out" in *post-checkout*) true;; *) false;; esac'
+rm -rf "$HOOKED"
 
 # On a failure, show the agent settings, which several checks depend on.
 [ "$fail" -eq 0 ] || { echo "--- .claude/settings.json"; cat .claude/settings.json; }

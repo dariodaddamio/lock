@@ -559,9 +559,16 @@ fn decide_nested_edit(
     for root in roots {
         let protected = protected_dirs(root);
         let changes = proposals(root, &protected, cwd, tool, input, payload)?;
-        if changes.is_empty() {
+        // A tool lock cannot read, or an edit that may go through a hard link to a
+        // file locked as a whole, is checked by what it changed.
+        if changes.is_empty()
+            || changes
+                .iter()
+                .any(|change| may_alias_locked_file(root, &change.path))
+        {
             snapshots.push(root);
-        } else {
+        }
+        if !changes.is_empty() {
             refusals.extend(
                 judge_all(root, &protected, &changes)?
                     .into_iter()
@@ -1116,22 +1123,6 @@ fn proposals(
     }])
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn watchdog_denies_once_and_never_after_the_hook_answered() {
-        // The deadline must stay below the hosts' default hook timeouts, so the deny
-        // arrives before a host gives up and runs the tool call.
-        assert!(super::WATCHDOG_SECONDS < 60);
-        super::ANSWERED.store(false, std::sync::atomic::Ordering::SeqCst);
-        let answer = super::watchdog_answer(super::Host::Claude).expect("first answer");
-        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
-        assert!(super::watchdog_answer(super::Host::Claude).is_none());
-        assert!(!super::claim_answer());
-        super::ANSWERED.store(false, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
 fn approve_hint(id: &str, path: &str) -> String {
     let target = if id == WHOLE_FILE { path } else { id };
     format!(
@@ -1315,4 +1306,20 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
         reason: format!("lock: {what} {}", approve_hint(&blocked[0].id, path)),
         asks: blocked,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn watchdog_denies_once_and_never_after_the_hook_answered() {
+        // The deadline must stay below the hosts' default hook timeouts, so the deny
+        // arrives before a host gives up and runs the tool call.
+        const { assert!(super::WATCHDOG_SECONDS < 60) };
+        super::ANSWERED.store(false, std::sync::atomic::Ordering::SeqCst);
+        let answer = super::watchdog_answer(super::Host::Claude).expect("first answer");
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert!(super::watchdog_answer(super::Host::Claude).is_none());
+        assert!(!super::claim_answer());
+        super::ANSWERED.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }

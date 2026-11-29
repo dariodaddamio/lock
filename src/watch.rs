@@ -716,6 +716,8 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
     paths.sort();
     paths.dedup();
     let base = canonical_existing(root).unwrap_or_else(|| root.to_path_buf());
+    let git = canonical_existing(&git_dir(root));
+    let old_head = snapshot.field("head");
     let mut changed = Vec::new();
     for path in paths {
         let key = path.to_string_lossy();
@@ -727,6 +729,17 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
             .map_err(|error| format!("could not read snapshot copy of {key}: {error}"))?;
         let now = fs::read(&path).ok();
         if before == now {
+            continue;
+        }
+        // A hooks folder inside the working tree, such as one that core.hooksPath
+        // points to, holds tracked files that a checkout or a pull updates. A file that
+        // git put where its commit has it is not the call's own work.
+        let tracked = path
+            .strip_prefix(&base)
+            .ok()
+            .filter(|_| !git.as_ref().is_some_and(|git| path.starts_with(git)))
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"));
+        if tracked.is_some_and(|rel| as_committed(root, &rel, old_head, now.as_deref())) {
             continue;
         }
         match &before {
@@ -743,6 +756,18 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
         changed.push(shown.to_string_lossy().replace('\\', "/"));
     }
     Ok(changed)
+}
+
+/// Whether a tracked file is as git has it after a call: it holds its content at
+/// HEAD, or it is gone because HEAD moved away from the commit that had it. This is
+/// the state that a checkout, a pull, or a merge leaves, and returning a file to its
+/// committed state is allowed, as it is for locked text.
+fn as_committed(root: &Path, rel: &str, old_head: Option<&str>, now: Option<&[u8]>) -> bool {
+    let at = |commit: &str| git(root, &["show", &format!("{commit}:{rel}")]).ok();
+    match now {
+        Some(now) => at("HEAD").is_some_and(|committed| hash(&committed) == hash(now)),
+        None => at("HEAD").is_none() && old_head.is_some_and(|old| at(old).is_some()),
+    }
 }
 
 fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
@@ -818,7 +843,13 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         } else {
             count(now.as_deref(), "# lock") < count(before.as_deref(), "# lock")
         };
-        let hook_changed = !config && before != now;
+        // The commit hook may follow its committed content, as a pull or a checkout
+        // updates it, but it may not lose lock's check or go away.
+        let hook_changed = !config
+            && before != now
+            && !(now.is_some()
+                && as_committed(root, path, None, now.as_deref())
+                && count(now.as_deref(), "# lock") >= count(before.as_deref(), "# lock"));
         if weakened || hook_changed {
             put(root, path, before.as_deref())?;
             #[cfg(unix)]
