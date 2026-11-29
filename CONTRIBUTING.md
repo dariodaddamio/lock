@@ -16,6 +16,10 @@ cargo test
 LOCK="$PWD/target/release/lock" bash tests/scenarios.sh
 ```
 
+The updater runs the official installer in the directory of the running binary;
+the installer remains the source of truth for release downloads and checksums.
+`lock update --check` uses `git ls-remote` and does not download or install a release.
+
 The scenarios run `lock` against real hook payloads and git states in a throwaway
 repository. CI runs them on Linux, macOS, and Windows for each pull request.
 

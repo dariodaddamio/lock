@@ -37,6 +37,11 @@ irm https://raw.githubusercontent.com/dariodaddamio/lock/main/install.ps1 | iex
 
 With Rust, `cargo install lock-hook` installs the same `lock` command.
 
+To upgrade later, run `lock update`. It runs the official installer in the directory
+of the running binary and reuses its `SHA256SUMS` check. If cargo installed it, run
+`cargo install lock-hook --force` instead. `lock update --check` checks release tags
+with git without downloading or installing anything.
+
 Then run this in the root of your repository, and commit the files that it adds:
 
 ```sh
