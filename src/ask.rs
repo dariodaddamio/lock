@@ -7,19 +7,79 @@
 //! person's approval.
 
 use crate::regions::hash;
-use crate::repo::{WHOLE_FILE, epoch_seconds, git_dir, lock_state};
-use crate::{approve, pending, watch};
+use crate::repo::{epoch_seconds, git_dir, lock_state};
+use crate::{approve, card, pending, watch};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// One locked change in a tool call, as fingerprints before and after.
+/// One locked change in a tool call, as fingerprints before and after, with the
+/// text and the details the approval card shows.
 pub struct Ask {
     pub path: String,
     pub id: String,
     pub before: Option<String>,
     pub after: Option<String>,
+    pub before_text: String,
+    /// `None` when the change removes the locked text.
+    pub after_text: Option<String>,
+    pub lines: Option<(usize, usize)>,
+    pub note: String,
 }
+
+impl Ask {
+    pub fn card<'a>(&'a self, requester: (Option<&'a str>, Option<&'a str>)) -> card::Change<'a> {
+        let (asked_by, agent_says) = requester;
+        card::Change {
+            path: &self.path,
+            id: &self.id,
+            before: &self.before_text,
+            after: self.after_text.as_deref(),
+            lines: self.lines,
+            note: Some(&self.note),
+            asked_by,
+            agent_says,
+        }
+    }
+}
+
+fn cards(asks: &[Ask], limit: usize) -> String {
+    let changes: Vec<card::Change> = asks.iter().map(|ask| ask.card(card::requester())).collect();
+    card::cards(&changes, limit)
+}
+
+fn targets(asks: &[Ask]) -> String {
+    let mut targets: Vec<&str> = asks
+        .iter()
+        .map(|ask| card::approve_target(&ask.id, &ask.path))
+        .collect();
+    targets.dedup();
+    targets.join(" ")
+}
+
+/// What the agent and the person read after a command changed locked text and Lock put
+/// it back.
+pub fn put_back(asks: &[Ask], requester: (Option<&str>, Option<&str>)) -> String {
+    let changes: Vec<card::Change> = asks.iter().map(|ask| ask.card(requester)).collect();
+    format!(
+        "This command changed locked text, so Lock put it back. The command's other changes were kept.\n{}\nTo approve it, run `lock approve {}` in your own terminal.\n\n{AGENT}ask the user to approve it as above, then run the same command again. Do not work around the lock.",
+        card::cards(&changes, card::CHAT_LINES),
+        targets(asks)
+    )
+}
+
+/// What every host shows when an edit meets a lock and no prompt can ask the person:
+/// the card, how to approve it, and one line for the agent.
+pub fn blocked(asks: &[Ask]) -> String {
+    format!(
+        "Lock stopped this edit because it changes locked text. Nothing was written.\n{}\nTo approve it, run `lock approve {}` in your own terminal.\n\n{AGENT}ask the user to approve it as above, then retry the same edit. Do not work around the lock.",
+        cards(asks, card::CHAT_LINES),
+        targets(asks)
+    )
+}
+
+/// Starts the line that only the agent needs. Cursor shows the person the text before it.
+pub const AGENT: &str = "Agent: ";
 
 /// Permission modes in which Claude Code shows a hook's question to the person. In
 /// `bypassPermissions` the prompt is skipped and in `dontAsk` it is denied.
@@ -138,32 +198,19 @@ fn answers_edits(value: &Value) -> bool {
     }
 }
 
-fn names(asks: &[Ask]) -> String {
-    asks.iter()
-        .map(|ask| {
-            if ask.id == WHOLE_FILE {
-                format!("{} (locked as a whole file)", ask.path)
-            } else {
-                format!("{} :: {}", ask.path, ask.id)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// What the agent and the person read in the chat when an edit first meets a lock.
 pub fn first_refusal(asks: &[Ask]) -> String {
     format!(
-        "lock: {} is locked, so this edit was refused and nothing was written. Ask the user whether they want this exact change. If they do, retry the same edit, and Claude Code will show them the change to approve. Do not work around the lock.",
-        names(asks)
+        "Lock stopped this edit because it changes locked text. Nothing was written.\n{}\n{AGENT}show this to the user and ask whether they want this exact change. If they say yes, retry the same edit, and Claude Code will ask them to approve it. Do not work around the lock.",
+        cards(asks, card::CHAT_LINES)
     )
 }
 
 /// The reason that goes with the permission prompt.
 pub fn question(asks: &[Ask]) -> String {
     format!(
-        "lock: this edit changes locked text in {}. Yes approves this exact change and records it in .locks/approvals/. No leaves the locked text as it is.",
-        names(asks)
+        "Lock: this edit changes locked text.\n{}\nYes approves this exact change once and records it in .locks/approvals/. No keeps the locked text as it is.",
+        cards(asks, card::PROMPT_LINES)
     )
 }
 
@@ -265,8 +312,12 @@ pub fn confirm(root: &Path, call: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
     Ok(Some(format!(
-        "lock: the user approved this change in the permission prompt, and lock recorded it in {}. Commit the record together with the change.",
-        recorded.join(", ")
+        "Lock: the user approved this change in the permission prompt. Lock recorded the approval in .locks/approvals/ ({}). Commit it together with the change.",
+        if recorded.len() == 1 {
+            "1 new file".to_string()
+        } else {
+            format!("{} new files", recorded.len())
+        }
     )))
 }
 

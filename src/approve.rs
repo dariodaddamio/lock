@@ -6,8 +6,9 @@
 //! tests without a terminal. Only `run`, which `require_person` guards, connects it to
 //! the real keyboard.
 
+use crate::card;
 use crate::pending::{self, Pending};
-use crate::regions::hash;
+use crate::regions::{decode, hash, regions};
 use crate::repo::{APPROVALS, View, WHOLE_FILE, git_text, lock_state, utc_time, violations};
 use serde_json::json;
 use std::ffi::OsStr;
@@ -29,6 +30,99 @@ struct Candidate {
     before_text: String,
     after_text: String,
     pending: Option<Pending>,
+    /// Where the region sits in the file now, and the note on its START marker.
+    lines: Option<(usize, usize)>,
+    note: String,
+}
+
+impl Candidate {
+    fn card(&self) -> card::Change<'_> {
+        card::Change {
+            path: &self.path,
+            id: &self.id,
+            before: &self.before_text,
+            after: self.after.as_ref().map(|_| self.after_text.as_str()),
+            lines: self.lines,
+            note: Some(&self.note),
+            asked_by: self
+                .pending
+                .as_ref()
+                .and_then(|item| item.asked_by.as_deref()),
+            agent_says: self
+                .pending
+                .as_ref()
+                .and_then(|item| item.agent_says.as_deref()),
+        }
+    }
+
+    /// Who asked, in plain words. A change in the working tree has no agent behind it
+    /// that lock knows of.
+    fn asked_by(&self) -> String {
+        match &self.pending {
+            Some(item) => {
+                let who = item.asked_by.as_deref().unwrap_or("an agent");
+                match item.at {
+                    Some(at) => format!(
+                        "{who}, {}",
+                        age(crate::repo::epoch_seconds().saturating_sub(at))
+                    ),
+                    None => who.to_string(),
+                }
+            }
+            None => "no agent: the file changed in your working tree".into(),
+        }
+    }
+}
+
+/// How long ago something happened, in the words a person would use.
+fn age(seconds: u64) -> String {
+    match seconds {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} days ago", seconds / 86400),
+    }
+}
+
+/// The diff under a card: indented, without git's `@@` hunk lines, which mean nothing
+/// to a person; a gap between two hunks shows as `...`.
+fn indented(diff: &str) -> String {
+    let mut text = String::new();
+    let mut hunks = 0;
+    for line in diff.lines() {
+        if line.contains("@@ -") {
+            hunks += 1;
+            if hunks > 1 {
+                text.push_str("    ...\n");
+            }
+            continue;
+        }
+        text.push_str(&format!("    {line}\n"));
+    }
+    text
+}
+
+/// The region's lines in the file as it is on disk now, and its marker note.
+fn details(
+    root: &Path,
+    path: &str,
+    id: &str,
+    before_text: &str,
+) -> (Option<(usize, usize)>, String) {
+    if id == WHOLE_FILE {
+        return (None, String::new());
+    }
+    let note = regions(path, before_text)
+        .ok()
+        .and_then(|found| found.into_iter().next())
+        .map(|region| region.note)
+        .unwrap_or_default();
+    let lines = fs::read(root.join(path))
+        .ok()
+        .and_then(|bytes| regions(path, &decode(&bytes).0).ok())
+        .and_then(|found| found.into_iter().find(|region| region.id == id))
+        .map(|region| region.lines);
+    (lines, note)
 }
 
 /// The lock's current state on disk, to tell whether a pending proposal still applies.
@@ -58,6 +152,7 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             let _ = fs::remove_file(&item.file);
             continue;
         }
+        let (lines, note) = details(root, &item.path, &item.id, &item.before_text);
         found.push(Candidate {
             path: item.path.clone(),
             id: item.id.clone(),
@@ -66,10 +161,20 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             before_text: item.before_text.clone(),
             after_text: item.after_text.clone(),
             pending: Some(item),
+            lines,
+            note,
         });
     }
     for problem in violations(root, &View::Worktree, "HEAD")? {
+        let (lines, note) = details(
+            root,
+            &problem.before.path,
+            &problem.before.id,
+            &problem.before.text,
+        );
         found.push(Candidate {
+            lines,
+            note,
             path: problem.before.path.clone(),
             id: problem.before.id.clone(),
             before: problem.before.hash.clone(),
@@ -86,6 +191,34 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
 /// (see no-color.org) and not with `TERM=dumb`.
 fn wants_color(no_color: Option<&OsStr>, term: Option<&str>) -> bool {
     no_color.is_none_or(OsStr::is_empty) && term != Some("dumb")
+}
+
+/// The classic Windows console prints color codes as text, such as `←[31m`, unless the
+/// program turns on their processing for its window. Returns whether colors will show.
+#[cfg(windows)]
+fn terminal_shows_color() -> bool {
+    type Handle = *mut std::ffi::c_void;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> Handle;
+        fn GetConsoleMode(console: Handle, mode: *mut u32) -> i32;
+        fn SetConsoleMode(console: Handle, mode: u32) -> i32;
+    }
+    // SAFETY: these calls only read and set the mode flags of this process's own
+    // output handle, and `mode` outlives the call that writes it.
+    unsafe {
+        let console = GetStdHandle(STD_OUTPUT_HANDLE);
+        let mut mode = 0u32;
+        GetConsoleMode(console, &mut mode) != 0
+            && (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0
+                || SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0)
+    }
+}
+
+#[cfg(not(windows))]
+fn terminal_shows_color() -> bool {
+    true
 }
 
 /// Added and removed lines in a diff. The file headers before the first hunk are not
@@ -155,11 +288,20 @@ impl Review for Real<'_> {
         let dir = std::env::temp_dir().join(format!("lock-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let (a, b) = (dir.join("before"), dir.join("after"));
-        let _ = fs::write(&a, format!("{}\n", change.before_text));
+        // Region text has no newline after its END marker; a whole file usually ends
+        // with one already, and a second would show up as an added empty line.
+        let line = |text: &str| {
+            if text.is_empty() || text.ends_with('\n') {
+                text.to_string()
+            } else {
+                format!("{text}\n")
+            }
+        };
+        let _ = fs::write(&a, line(&change.before_text));
         let _ = fs::write(
             &b,
             if change.after.is_some() {
-                format!("{}\n", change.after_text)
+                line(&change.after_text)
             } else {
                 String::new()
             },
@@ -271,27 +413,60 @@ fn confirms_all(typed: &str) -> bool {
     matches!(typed.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
-/// The header above one change: which change, where, what kind of lock, where it came
-/// from, and how many lines it touches.
-fn header(number: usize, total: usize, change: &Candidate, added: usize, removed: usize) -> String {
-    let kind = if change.id == WHOLE_FILE {
-        "whole file".to_string()
-    } else {
-        format!("region {}", change.id)
-    };
-    let source = if change.pending.is_some() {
-        "an agent's blocked edit"
-    } else {
-        "a change in your working tree"
-    };
+/// The card above one change's diff: which change, the file, the lock and its note,
+/// how much changes, and who asked.
+fn header(number: usize, total: usize, change: &Candidate) -> String {
+    let card = change.card();
+    let title = format!("---- Change {number} of {total} ");
     let mut text = format!(
-        "Change {number} of {total}\n  File:   {}\n  Lock:   {kind}\n  From:   {source}\n",
-        change.path
+        "{title}{}\n",
+        "-".repeat(RULE.len().saturating_sub(title.len()))
     );
-    if change.after.is_none() {
-        text.push_str("  Effect: removed, so this lock goes away if you approve\n");
+    text.push_str(&card::field("File", &change.path));
+    text.push_str(&card::field(
+        "Lock",
+        &card::lock_name(&change.id, change.lines),
+    ));
+    if !change.note.is_empty() {
+        text.push_str(&card::field("Note", &change.note));
     }
-    text.push_str(&format!("  Lines:  +{added} -{removed}\n"));
+    text.push_str(&card::field("Change", &card::summary(&card)));
+    text.push_str(&card::field("Asked by", &change.asked_by()));
+    if let Some(says) = card.agent_says.filter(|says| !says.trim().is_empty()) {
+        text.push_str(&card::field("Agent says", &format!("\"{}\"", says.trim())));
+    }
+    text
+}
+
+/// The overview before the first change: how many there are and where they are from.
+fn overview(items: &[Candidate]) -> String {
+    let mut text = format!(
+        "Lock: {} wait{} for your approval\n",
+        if items.len() == 1 {
+            "1 change".to_string()
+        } else {
+            format!("{} changes", items.len())
+        },
+        if items.len() == 1 { "s" } else { "" }
+    );
+    let width = items.iter().map(|item| item.path.len()).max().unwrap_or(0);
+    let locks: Vec<String> = items
+        .iter()
+        .map(|item| card::lock_name(&item.id, None))
+        .collect();
+    let lock_width = locks.iter().map(String::len).max().unwrap_or(0);
+    for (index, (item, lock)) in items.iter().zip(&locks).enumerate() {
+        let from = match &item.pending {
+            Some(pending) => pending.asked_by.as_deref().unwrap_or("an agent"),
+            None => "working tree",
+        };
+        text.push_str(&format!(
+            "  {:>2}  {:<width$}  {:<lock_width$}  {from}\n",
+            index + 1,
+            item.path,
+            lock
+        ));
+    }
     text
 }
 
@@ -307,15 +482,25 @@ struct Summary {
 
 impl Summary {
     fn text(&self) -> String {
-        let mut text = format!("Approved {}, skipped {}.", self.approved, self.skipped);
+        let mut text = format!(
+            "Done: {} approved, {} skipped.",
+            self.approved, self.skipped
+        );
         if !self.files.is_empty() {
-            text.push_str("\nCommit these approval records with your change:");
-            for file in &self.files {
-                text.push_str(&format!("\n  {file}"));
-            }
+            text.push_str(&format!(
+                "\n  Next: commit the change together with {} in {APPROVALS}/.",
+                if self.files.len() == 1 {
+                    "its new approval record".to_string()
+                } else {
+                    format!("the {} new approval records", self.files.len())
+                }
+            ));
         }
         if self.retry {
-            text.push_str("\nThe agent can now retry the same edit or command.");
+            text.push_str("\n  Then tell the agent to retry the same edit or command.");
+        }
+        if self.skipped > 0 {
+            text.push_str("\n  Skipped changes stay locked.");
         }
         text
     }
@@ -346,15 +531,24 @@ fn review(
 ) -> Result<Summary, String> {
     let mut summary = Summary::default();
     let total = items.len();
+    write!(out, "{}", overview(items)).map_err(|error| error.to_string())?;
     let mut at = 0;
     while at < total {
         let change = &items[at];
         let remaining = total - at - 1;
         let diff = ui.diff(change);
-        let shown = header(at + 1, total, change, diff.added, diff.removed);
-        writeln!(out, "\n{shown}{RULE}").map_err(|error| error.to_string())?;
-        write!(out, "{}", diff.shown).map_err(|error| error.to_string())?;
-        writeln!(out, "{RULE}").map_err(|error| error.to_string())?;
+        let shown = header(at + 1, total, change);
+        writeln!(out, "\n{shown}").map_err(|error| error.to_string())?;
+        if change.after.is_some() || diff.added + diff.removed > 0 {
+            write!(out, "{}", indented(&diff.shown)).map_err(|error| error.to_string())?;
+            writeln!(out).map_err(|error| error.to_string())?;
+        }
+        writeln!(
+            out,
+            "{}",
+            card::field("If approved", card::effect(&change.card()))
+        )
+        .map_err(|error| error.to_string())?;
         let line = if remaining > 0 {
             "Approve this change?  [y] yes   [n] skip   [a] approve all remaining   [q] quit
 > "
@@ -384,7 +578,8 @@ fn review(
         match answer {
             Answer::Yes => {
                 let file = ui.approve(change)?;
-                writeln!(out, "Approved. Recorded {file}.").map_err(|error| error.to_string())?;
+                writeln!(out, "Approved. The record is in {APPROVALS}/.")
+                    .map_err(|error| error.to_string())?;
                 summary.approved += 1;
                 summary.retry |= change.pending.is_some();
                 summary.files.push(file);
@@ -395,13 +590,14 @@ fn review(
                 writeln!(out, "\nThis approves {count} changes, this one included:")
                     .map_err(|error| error.to_string())?;
                 for change in items[at..].iter().take(LISTED) {
-                    let kind = if change.id == WHOLE_FILE {
-                        "whole file".to_string()
-                    } else {
-                        format!("region {}", change.id)
-                    };
-                    writeln!(out, "  {} ({kind})", change.path)
-                        .map_err(|error| error.to_string())?;
+                    writeln!(
+                        out,
+                        "  {} ({}, {})",
+                        change.path,
+                        card::lock_name(&change.id, None),
+                        card::summary(&change.card())
+                    )
+                    .map_err(|error| error.to_string())?;
                 }
                 if count > LISTED {
                     writeln!(out, "  and {} more", count - LISTED)
@@ -410,13 +606,13 @@ fn review(
                 let confirm = format!("Approve all {count} remaining changes? [y/n]: ");
                 let typed = ask(input, out, &confirm)?;
                 if !typed.is_some_and(|typed| confirms_all(&typed)) {
-                    writeln!(out, "Cancelled. Nothing was approved by all.")
+                    writeln!(out, "Cancelled. Nothing was approved; back to this change.")
                         .map_err(|error| error.to_string())?;
                     continue;
                 }
                 for change in &items[at..] {
                     let file = ui.approve(change)?;
-                    writeln!(out, "Approved {}. Recorded {file}.", change.path)
+                    writeln!(out, "Approved {}.", change.path)
                         .map_err(|error| error.to_string())?;
                     summary.approved += 1;
                     summary.retry |= change.pending.is_some();
@@ -425,7 +621,7 @@ fn review(
                 at = total;
             }
             Answer::Skip => {
-                writeln!(out, "Skipped.").map_err(|error| error.to_string())?;
+                writeln!(out, "Skipped. It stays locked.").map_err(|error| error.to_string())?;
                 summary.skipped += 1;
                 at += 1;
             }
@@ -445,7 +641,7 @@ pub fn run(root: &Path, filters: &[String], reason: Option<&str>) -> Result<i32,
         // The check after that command undoes any approval made while it ran, because
         // an agent could fake a terminal. lock cannot tell the two apart.
         println!(
-            "An agent command is running in this repository. An approval that you make now is undone when that command ends, so approve again after the agent's turn."
+            "Note: an agent command is running in this repository. Lock undoes approvals made while it runs, because it cannot tell them from the agent's own. Approve again after the agent's turn ends.\n"
         );
     }
     // Only records that HEAD does not have yet count, as in the hook and the commit check.
@@ -467,7 +663,9 @@ pub fn run(root: &Path, filters: &[String], reason: Option<&str>) -> Result<i32,
         .collect();
     list.dedup_by(|a, b| a.path == b.path && a.id == b.id && a.after == b.after);
     if list.is_empty() {
-        println!("Nothing to approve: every lock matches HEAD or already has an approval.");
+        println!(
+            "Nothing to approve. Every lock matches the last commit or already has an approval."
+        );
         return Ok(0);
     }
     let ui = Real {
@@ -476,7 +674,7 @@ pub fn run(root: &Path, filters: &[String], reason: Option<&str>) -> Result<i32,
         color: wants_color(
             std::env::var_os("NO_COLOR").as_deref(),
             std::env::var("TERM").ok().as_deref(),
-        ),
+        ) && terminal_shows_color(),
     };
     let stdin = std::io::stdin();
     review(&list, &mut stdin.lock(), &mut std::io::stdout(), &ui)?;
