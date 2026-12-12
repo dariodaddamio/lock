@@ -37,7 +37,12 @@ fn item(path: &str, id: &str, pending: bool, after: Option<&str>) -> Candidate {
             after: None,
             before_text: String::new(),
             after_text: String::new(),
+            asked_by: Some("Codex, shell command `sed -i s/a/b/ a.ts`".into()),
+            agent_says: Some("Shorten the tagline".into()),
+            at: Some(crate::repo::epoch_seconds() - 300),
         }),
+        lines: (id != WHOLE_FILE).then_some((12, 14)),
+        note: "Approved launch copy".into(),
     }
 }
 
@@ -170,9 +175,16 @@ fn enter_skips_and_the_summary_counts() {
     ];
     let (summary, out, saved) = go(&items, "approve\n\nApprove\n");
     assert_eq!(saved, ["a.ts", "c.ts"]);
-    assert!(out.contains("Approved 2, skipped 1."), "{out}");
-    assert!(out.contains(".locks/approvals/a.ts.json"), "{out}");
-    assert!(out.contains("The agent can now retry"), "{out}");
+    assert!(out.contains("Done: 2 approved, 1 skipped."), "{out}");
+    assert!(
+        out.contains("the 2 new approval records in .locks/approvals/"),
+        "{out}"
+    );
+    assert!(out.contains("tell the agent to retry"), "{out}");
+    assert!(
+        !out.contains("a.ts.json"),
+        "record file names stay hidden: {out}"
+    );
     assert_eq!(summary.files.len(), 2);
 }
 
@@ -181,7 +193,7 @@ fn quit_skips_the_rest() {
     let (summary, out, saved) = go(&three(), "approve\nq\n");
     assert_eq!(saved, ["a.ts"]);
     assert_eq!((summary.approved, summary.skipped), (1, 2));
-    assert!(out.contains("Approved 1, skipped 2."), "{out}");
+    assert!(out.contains("Done: 1 approved, 2 skipped."), "{out}");
 }
 
 #[test]
@@ -208,7 +220,7 @@ y
         assert!(out.contains(&format!("  {file} (")), "{out}");
     }
     assert_eq!(saved, ["a.ts", "b.ts", "c.ts"]);
-    assert!(out.contains("Approved 3, skipped 0."), "{out}");
+    assert!(out.contains("Done: 3 approved, 0 skipped."), "{out}");
     assert_eq!(summary.approved, 3);
 }
 
@@ -238,25 +250,49 @@ y
 }
 
 #[test]
-fn the_header_says_what_where_and_how_much() {
-    let whole = header(2, 5, &item("src/p.ts", WHOLE_FILE, true, Some("h")), 3, 1);
+fn the_card_says_what_where_who_and_why() {
+    let whole = header(2, 5, &item("src/p.ts", WHOLE_FILE, true, Some("h")));
     assert!(whole.contains("Change 2 of 5"), "{whole}");
     assert!(whole.contains("src/p.ts"), "{whole}");
     assert!(whole.contains("whole file"), "{whole}");
-    assert!(whole.contains("an agent's blocked edit"), "{whole}");
-    assert!(whole.contains("+3 -1"), "{whole}");
-    assert!(!whole.contains("removed"), "{whole}");
-    let region = header(
-        1,
-        1,
-        &item("src/p.ts", "pricing-copy", false, Some("h")),
-        0,
-        0,
+    assert!(
+        whole.contains("Codex, shell command `sed -i s/a/b/ a.ts`, 5 min ago"),
+        "{whole}"
     );
-    assert!(region.contains("region pricing-copy"), "{region}");
-    assert!(region.contains("a change in your working tree"), "{region}");
-    let gone = header(1, 1, &item("src/p.ts", "pricing-copy", false, None), 0, 4);
-    assert!(gone.contains("removed"), "{gone}");
+    assert!(whole.contains("\"Shorten the tagline\""), "{whole}");
+    let region = header(1, 1, &item("src/p.ts", "pricing-copy", false, Some("h")));
+    assert!(region.contains("\"pricing-copy\", lines 12-14"), "{region}");
+    assert!(region.contains("Approved launch copy"), "{region}");
+    assert!(region.contains("changed in your working tree"), "{region}");
+    let gone = header(1, 1, &item("src/p.ts", "pricing-copy", false, None));
+    assert!(gone.contains("removes the lock"), "{gone}");
+}
+
+#[test]
+fn the_overview_lists_every_change_before_the_first() {
+    let (_, out, _) = go(&three(), "q\n");
+    let overview = out.split("---- Change 1").next().unwrap();
+    assert!(
+        overview.contains("Lock: 3 changes wait for your approval"),
+        "{out}"
+    );
+    for file in ["a.ts", "b.ts", "c.ts"] {
+        assert!(overview.contains(file), "{out}");
+    }
+}
+
+#[test]
+fn every_change_says_what_a_yes_allows() {
+    let items = [
+        item("a.ts", "x", false, Some("h")),
+        item("b.ts", "y", true, None),
+    ];
+    let (_, out, _) = go(&items, "n\nn\n");
+    assert_eq!(out.matches("If approved").count(), 2, "{out}");
+    assert!(
+        out.contains("the lock and the text inside it are removed"),
+        "{out}"
+    );
 }
 
 #[test]

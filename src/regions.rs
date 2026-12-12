@@ -13,6 +13,10 @@ pub struct Region {
     pub id: String,
     pub text: String,
     pub hash: String,
+    /// The text after `START` on the marker line: a note for people about the lock.
+    pub note: String,
+    /// The lines of the START and END markers, counted from 1.
+    pub lines: (usize, usize),
 }
 
 /// The comment openers a file type accepts for markers.
@@ -42,6 +46,15 @@ pub fn supports_markers(path: &str) -> bool {
 
 fn is_markup(path: &str) -> bool {
     openers(path) == ["<!--"]
+}
+
+/// The note after `START` or `END` on a marker line, without the comment's closer.
+fn note(line: &str) -> String {
+    let mut note = line.trim();
+    for closer in ["*/}", "*/", "-->"] {
+        note = note.strip_suffix(closer).unwrap_or(note).trim_end();
+    }
+    note.to_string()
 }
 
 /// Parses one marker line into `(id, is_start)`.
@@ -175,7 +188,17 @@ pub fn regions(path: &str, source: &str) -> Result<Vec<Region>, String> {
 ",
             );
             let hash = hash(text.as_bytes());
-            Region { id, text, hash }
+            let start = rows[first].trim_end_matches('\r');
+            let after_start = start
+                .find("START")
+                .map_or("", |at| &start[at + "START".len()..]);
+            Region {
+                id,
+                text,
+                hash,
+                note: note(after_start),
+                lines: (first + 1, last + 1),
+            }
         })
         .collect())
 }

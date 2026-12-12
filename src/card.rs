@@ -1,0 +1,203 @@
+//! The approval card: the one block of plain text that tells a person what a locked
+//! change is. Every place that asks for an approval or reports a blocked change shows
+//! it, with the same fields in the same order and the same words: the chat refusal,
+//! Claude Code's permission prompt, Codex and Cursor, the report after a command, and
+//! `lock approve`. It never shows fingerprints, record file names or other internals.
+
+use crate::repo::WHOLE_FILE;
+use std::sync::OnceLock;
+
+/// One locked change. `before` and `after` are the locked text (a region with its
+/// marker lines, or a whole file); `after` is `None` when the change removes it.
+pub struct Change<'a> {
+    pub path: &'a str,
+    pub id: &'a str,
+    pub before: &'a str,
+    pub after: Option<&'a str>,
+    /// The lines of the region in the file, counted from 1.
+    pub lines: Option<(usize, usize)>,
+    /// The note on the lock's START marker.
+    pub note: Option<&'a str>,
+    /// Which agent and tool asked for the change, in plain words.
+    pub asked_by: Option<&'a str>,
+    /// What the agent said the change is for, in its own words.
+    pub agent_says: Option<&'a str>,
+}
+
+/// How many diff lines a card shows before it says how many more there are.
+pub const CHAT_LINES: usize = 12;
+pub const PROMPT_LINES: usize = 6;
+const COMMAND_CHARS: usize = 100;
+const LABEL: usize = 13;
+
+/// Who asked for the changes this process handles: set once, from the hook input.
+static REQUESTER: OnceLock<(String, Option<String>)> = OnceLock::new();
+
+pub fn set_requester(asked_by: String, agent_says: Option<String>) {
+    let _ = REQUESTER.set((asked_by, agent_says));
+}
+
+pub fn requester() -> (Option<&'static str>, Option<&'static str>) {
+    match REQUESTER.get() {
+        Some((asked_by, says)) => (Some(asked_by.as_str()), says.as_deref()),
+        None => (None, None),
+    }
+}
+
+/// "Claude Code, Edit tool" or "Codex, shell command `npm run build`".
+pub fn describe(host: &str, tool: &str, command: Option<&str>) -> String {
+    match command {
+        Some(command) => {
+            let line = command.lines().next().unwrap_or_default().trim();
+            let mut shown: String = line.chars().take(COMMAND_CHARS).collect();
+            if shown.len() < line.len() || command.trim().lines().count() > 1 {
+                shown.push_str(" ...");
+            }
+            format!("{host}, shell command `{shown}`")
+        }
+        None if tool.is_empty() => host.to_string(),
+        None => format!("{host}, {tool} tool"),
+    }
+}
+
+/// How a lock is named to a person: `"pricing-copy" (lines 12-14)` or `whole file`.
+pub fn lock_name(id: &str, lines: Option<(usize, usize)>) -> String {
+    if id == WHOLE_FILE {
+        return "whole file".into();
+    }
+    match lines {
+        Some((first, last)) => format!("\"{id}\", lines {first}-{last}"),
+        None => format!("\"{id}\""),
+    }
+}
+
+/// The lines that differ, with the lines both versions share at the start and the
+/// end left out. Locked regions are short, so one changed span says enough.
+pub fn changed_lines(before: &str, after: Option<&str>) -> (Vec<String>, Vec<String>) {
+    let old: Vec<&str> = before.lines().collect();
+    let new: Vec<&str> = after.map(|text| text.lines().collect()).unwrap_or_default();
+    let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let end = old[start..]
+        .iter()
+        .rev()
+        .zip(new[start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (
+        old[start..old.len() - end]
+            .iter()
+            .map(|line| line.to_string())
+            .collect(),
+        new[start..new.len() - end]
+            .iter()
+            .map(|line| line.to_string())
+            .collect(),
+    )
+}
+
+fn plural(count: usize, word: &str) -> String {
+    if count == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{count} {word}s")
+    }
+}
+
+/// "1 line changed", "2 lines added", "3 lines removed, 1 added".
+pub fn summary(change: &Change) -> String {
+    if change.after.is_none() {
+        return if change.id == WHOLE_FILE {
+            "deletes the file".into()
+        } else {
+            "removes the lock and the text inside it".into()
+        };
+    }
+    let (removed, added) = changed_lines(change.before, change.after);
+    match (removed.len(), added.len()) {
+        (0, 0) => "only line endings change".into(),
+        (r, a) if r == a => format!("{} changed", plural(r, "line")),
+        (0, a) => format!("{} added", plural(a, "line")),
+        (r, 0) => format!("{} removed", plural(r, "line")),
+        (r, a) => format!("{} removed, {a} added", plural(r, "line")),
+    }
+}
+
+/// What a yes allows, in one sentence.
+pub fn effect(change: &Change) -> &'static str {
+    match (change.id == WHOLE_FILE, change.after.is_some()) {
+        (false, true) => "this exact text replaces the locked text, once. The lock stays on.",
+        (false, false) => "the lock and the text inside it are removed.",
+        (true, true) => "the file gets this exact content, once. The file stays locked.",
+        (true, false) => "the file is deleted.",
+    }
+}
+
+pub fn field(label: &str, value: &str) -> String {
+    format!("  {label:<LABEL$}{value}\n")
+}
+
+/// The diff lines of a card, at most `limit`, each indented under the fields.
+pub fn diff_lines(change: &Change, limit: usize) -> String {
+    let (removed, added) = changed_lines(change.before, change.after);
+    let lines: Vec<String> = removed
+        .iter()
+        .map(|line| format!("- {line}"))
+        .chain(added.iter().map(|line| format!("+ {line}")))
+        .collect();
+    let mut text = String::new();
+    let pad = " ".repeat(LABEL + 2);
+    for line in lines.iter().take(limit) {
+        text.push_str(&format!("{pad}{line}\n"));
+    }
+    if lines.len() > limit {
+        text.push_str(&format!(
+            "{pad}... {} not shown; `lock approve` shows all of it\n",
+            plural(lines.len() - limit, "line")
+        ));
+    }
+    text
+}
+
+/// The card's fields, without a title, each line indented by two spaces.
+pub fn fields(change: &Change, limit: usize) -> String {
+    let mut text = field("File", change.path);
+    text.push_str(&field("Lock", &lock_name(change.id, change.lines)));
+    if let Some(note) = change.note.filter(|note| !note.is_empty()) {
+        text.push_str(&field("Note", note));
+    }
+    text.push_str(&field("Change", &summary(change)));
+    if change.after.is_some() {
+        text.push_str(&diff_lines(change, limit));
+    }
+    if let Some(asked_by) = change.asked_by {
+        text.push_str(&field("Asked by", asked_by));
+    }
+    if let Some(says) = change.agent_says.filter(|says| !says.trim().is_empty()) {
+        text.push_str(&field("Agent says", &format!("\"{}\"", says.trim())));
+    }
+    text.push_str(&field("If approved", effect(change)));
+    text
+}
+
+/// Every card for a list of changes, numbered when there is more than one.
+pub fn cards(changes: &[Change], limit: usize) -> String {
+    let mut text = String::new();
+    for (index, change) in changes.iter().enumerate() {
+        if changes.len() > 1 {
+            text.push_str(&format!("\n  Change {} of {}\n", index + 1, changes.len()));
+        } else {
+            text.push('\n');
+        }
+        text.push_str(&fields(change, limit));
+    }
+    text
+}
+
+/// The id or path to pass to `lock approve` for one change.
+pub fn approve_target<'a>(id: &'a str, path: &'a str) -> &'a str {
+    if id == WHOLE_FILE { path } else { id }
+}
+
+#[cfg(test)]
+#[path = "card_tests.rs"]
+mod tests;
