@@ -28,7 +28,7 @@ fn a_region_change_reads_as_one_plain_card() {
                + export const tagline = \"Ship faster.\";
   Asked by     Claude Code, Edit tool
   Agent says   \"Shorten the hero tagline\"
-  If approved  this exact text replaces the locked text, once. The lock stays on.
+  If approved  this exact new text is allowed once. The lock stays on.
 "
     );
 }
@@ -76,7 +76,7 @@ fn a_long_diff_stops_and_says_how_much_is_left() {
     assert!(card.contains("whole file"), "{card}");
     assert!(card.contains("30 lines changed"), "{card}");
     assert!(
-        card.contains("the file gets this exact content, once. The file stays locked."),
+        card.contains("this exact new content is allowed once. The file stays locked."),
         "{card}"
     );
     assert!(!card.contains("Asked by"), "{card}");

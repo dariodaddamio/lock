@@ -641,7 +641,7 @@ pub fn run(root: &Path, filters: &[String], reason: Option<&str>) -> Result<i32,
         // The check after that command undoes any approval made while it ran, because
         // an agent could fake a terminal. lock cannot tell the two apart.
         println!(
-            "Note: an agent command is running in this repository. Lock undoes approvals made while it runs, because it cannot tell them from the agent's own. Approve again after the agent's turn ends.\n"
+            "Note: an agent command is running in this repository.\n  Lock undoes approvals made while it runs, because it cannot tell them from\n  the agent's own. Approve after the agent's turn ends.\n"
         );
     }
     // Only records that HEAD does not have yet count, as in the hook and the commit check.
