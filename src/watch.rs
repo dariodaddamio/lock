@@ -37,6 +37,9 @@ use std::time::{Duration, Instant};
 
 /// A copy older than this belongs to a command that never reported back.
 const STALE_SECONDS: u64 = 6 * 60 * 60;
+/// No host runs a foreground command this long (Claude Code stops one after 10
+/// minutes), so a foreground snapshot older than this belongs to a call that ended.
+const FOREGROUND_SECONDS: u64 = 30 * 60;
 const MANIFEST: &str = "manifest.json";
 /// Agents running at once in one repository queue here; each check holds the lock briefly.
 /// It stays under the hook's own watchdog (`hook::WATCHDOG_SECONDS`), so a check that
@@ -399,6 +402,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "hooksPath": [local, global],
         "askedBy": crate::card::requester().0,
         "agentSays": crate::card::requester().1,
+        "owner": crate::owner::current(),
         "inProgress": in_progress(root),
         "preCommitMode": file_mode(&root.join(&pre_commit)),
     });
@@ -591,6 +595,30 @@ impl Snapshot {
         started.is_some_and(|at| epoch_seconds().saturating_sub(at) < STALE_SECONDS)
     }
 
+    /// Whether the command this snapshot was taken for may still be running. Not when
+    /// the agent that ran it has exited. Not when it ran in the foreground longer ago
+    /// than any host lets a foreground command run: the call ended, and its check after
+    /// never came because another hook denied it or the agent was stopped. A snapshot
+    /// from an older lock records no agent, so only its age counts.
+    fn running(&self) -> bool {
+        if !self.fresh() {
+            return false;
+        }
+        let age = self
+            .manifest
+            .get("started")
+            .and_then(Value::as_u64)
+            .map_or(u64::MAX, |at| epoch_seconds().saturating_sub(at));
+        match self.manifest.get("owner").filter(|owner| !owner.is_null()) {
+            Some(owner) => {
+                crate::owner::alive(owner) != Some(false)
+                    && (self.manifest.get("background") == Some(&Value::Bool(true))
+                        || age < FOREGROUND_SECONDS)
+            }
+            None => age < FOREGROUND_SECONDS,
+        }
+    }
+
     fn name(&self) -> String {
         self.dir
             .file_name()
@@ -717,7 +745,7 @@ fn inspect(root: &Path, limit: usize) -> Vec<String> {
     let mut suspects = Vec::new();
     for (_, name) in order.into_iter().take(limit) {
         match open(root, &name) {
-            Found::Sealed(snapshot) if snapshot.fresh() => {
+            Found::Sealed(snapshot) if snapshot.running() => {
                 let _ = OpenOptions::new()
                     .write(true)
                     .open(marker(root, &name))
@@ -740,7 +768,7 @@ fn act_on(root: &Path, suspects: &[String]) -> Result<Vec<String>, String> {
                 discard(root, name);
                 messages.push(fail_closed(root)?);
             }
-            Found::Sealed(snapshot) if !snapshot.fresh() => discard(root, name),
+            Found::Sealed(snapshot) if !snapshot.running() => discard(root, name),
             _ => {}
         }
     }
@@ -807,14 +835,35 @@ pub fn prune(root: &Path, session: &str) {
 
 /// Copies of agent commands that are running now.
 fn running(root: &Path) -> Vec<Snapshot> {
-    sealed(root).into_iter().filter(Snapshot::fresh).collect()
+    sealed(root).into_iter().filter(Snapshot::running).collect()
+}
+
+/// Removes the snapshots of calls that have ended: their agent exited, or they ran in
+/// the foreground longer than any host allows. Their check after the call will never
+/// come, and keeping them would make a person's `lock approve` wait for nothing.
+/// Broken snapshots are left for the sweep before an agent call, which settles them.
+/// Returns how many were removed.
+pub fn remove_finished(root: &Path) -> Result<usize, String> {
+    let _guard = synchronize(root)?;
+    let mut removed = 0;
+    for name in names(root) {
+        if let Found::Sealed(snapshot) = open(root, &name)
+            && !snapshot.running()
+        {
+            discard(root, &name);
+            removed += 1;
+        }
+    }
+    drop(_guard);
+    empty_trash();
+    Ok(removed)
 }
 
 /// Whether an agent command may be running in this repository now. A broken copy
 /// counts, because its command may still be running.
 pub fn agent_running(root: &Path) -> bool {
     names(root).iter().any(|name| match open(root, name) {
-        Found::Sealed(snapshot) => snapshot.fresh(),
+        Found::Sealed(snapshot) => snapshot.running(),
         Found::Broken => true,
         Found::Missing => false,
     })
@@ -838,6 +887,37 @@ pub fn keep(root: &Path, file: &str) {
         {
             files.insert(file.to_string(), json!(name));
         }
+        snapshot.save(root);
+    }
+}
+
+/// Takes a settings file outside the repository, as a person just wrote it with
+/// `lock approve`, into every running copy, so the check after an agent command does
+/// not put it back as the command's own change.
+pub fn keep_setting(root: &Path, path: &str) {
+    let bytes = fs::read(path).ok();
+    for mut snapshot in running(root) {
+        let entry = match &bytes {
+            Some(bytes) => {
+                let name = format!("external-kept-{}", &hash(path.as_bytes())[..12]);
+                if fs::write(snapshot.dir.join(&name), bytes).is_err() {
+                    continue;
+                }
+                json!(name)
+            }
+            None => Value::Null,
+        };
+        let Some(external) = snapshot
+            .manifest
+            .get_mut("external")
+            .and_then(Value::as_object_mut)
+        else {
+            continue;
+        };
+        if !external.contains_key(path) {
+            continue;
+        }
+        external.insert(path.to_string(), entry);
         snapshot.save(root);
     }
 }
@@ -1230,6 +1310,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     }
 
     // Agent settings outside the repository may not turn hooks off.
+    let mut settings_kept = false;
     let external = snapshot
         .manifest
         .get("external")
@@ -1258,7 +1339,18 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
                 None => fs::remove_file(&full),
             }
             .map_err(|error| format!("could not restore {path}: {error}"))?;
+            // Lock cannot tell whether the command or a person outside it made this
+            // change while the command ran, so it does not throw the change away: it
+            // keeps it for `lock approve`, where a person can apply it again.
+            pending::save_setting(
+                root,
+                &path,
+                before.as_deref(),
+                now.as_deref(),
+                snapshot.requester(),
+            );
             undone.push(path);
+            settings_kept = true;
         }
     }
     if let Some([local, global]) = snapshot
@@ -1453,8 +1545,13 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     }
     if !undone.is_empty() {
         lines.push(format!(
-            "lock: this command changed {}, which only a person may change, so lock put it back.",
-            undone.join(", ")
+            "lock: this command changed {}, which only a person may change, so lock put it back.{}",
+            undone.join(", "),
+            if settings_kept {
+                " If the user changed the settings themselves while the command ran, nothing is lost: they can apply the change again with `lock approve` in their own terminal."
+            } else {
+                ""
+            }
         ));
     }
     if !brought_back.is_empty() {
@@ -1468,4 +1565,38 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         lines.insert(0, note);
     }
     Ok(Some(lines.join("\n\n")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(started_ago: u64, background: bool, owner: Value) -> Snapshot {
+        Snapshot {
+            dir: PathBuf::new(),
+            manifest: json!({
+                "started": epoch_seconds() - started_ago,
+                "background": background,
+                "owner": owner,
+            }),
+        }
+    }
+
+    /// Why: leftover snapshots of calls whose agent had exited, or that ended without
+    /// their check after, made `lock approve` tell the person to wait for agents that
+    /// were no longer working.
+    #[test]
+    fn a_snapshot_runs_only_while_its_agent_lives_and_a_foreground_call_could_still_run() {
+        let me = std::process::id();
+        let alive = json!({ "pid": me, "started": crate::owner::tests_started(me) });
+        let dead = json!({ "pid": me, "started": "1" });
+        assert!(snapshot(60, false, alive.clone()).running());
+        assert!(snapshot(2 * 60 * 60, true, alive.clone()).running());
+        assert!(!snapshot(FOREGROUND_SECONDS + 60, false, alive).running());
+        assert!(!snapshot(60, true, dead.clone()).running());
+        assert!(!snapshot(60, false, dead).running());
+        assert!(snapshot(60, true, Value::Null).running());
+        assert!(!snapshot(FOREGROUND_SECONDS + 60, true, Value::Null).running());
+        assert!(!snapshot(STALE_SECONDS + 60, true, Value::Null).running());
+    }
 }

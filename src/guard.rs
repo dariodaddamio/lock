@@ -104,35 +104,116 @@ pub fn weakens(kind: Kind, before: Option<&str>, after: Option<&str>) -> bool {
     !safe_change(kind, before, after)
 }
 
-/// Agent settings are safe to edit only when the change is confined to Claude's
-/// ordinary permission choices. Hook execution, hook files, trust, and git
-/// configuration are enforcement state, so they have no agent-safe edits.
+/// Claude Code settings that decide which hooks run and how a command finds `lock`:
+/// the hooks themselves, the switches that turn them off, plugins (which bring their
+/// own hooks, including ones that answer permission prompts) and `env` (which can
+/// change PATH). Every other key is the person's or the agent's ordinary choice.
+const CLAUDE_ENFORCEMENT: [&str; 5] = [
+    "hooks",
+    "disableAllHooks",
+    "allowManagedHooksOnly",
+    "enabledPlugins",
+    "env",
+];
+
+/// A change is safe when it leaves the settings that keep lock running exactly as
+/// they were. Lock compares only those, so a change to anything else, such as
+/// `core.autocrlf` in a git config or the model in Claude Code's settings, is never
+/// judged, never refused and never put back. A file that cannot be read as its kind
+/// counts as changed, because lock cannot tell what it does.
 pub fn safe_change(kind: Kind, before: Option<&str>, after: Option<&str>) -> bool {
     if before == after {
         return true;
     }
     match kind {
         Kind::Claude => {
-            let old = before.and_then(|text| serde_json::from_str::<Value>(text).ok());
-            let new = after.and_then(|text| serde_json::from_str::<Value>(text).ok());
-            let (Some(mut old), Some(mut new)) = (old, new) else {
+            let parse = |text: Option<&str>| match text {
+                None => Some(Value::Object(Default::default())),
+                Some(text) => serde_json::from_str::<Value>(text).ok(),
+            };
+            let (Some(old), Some(new)) = (parse(before), parse(after)) else {
                 return false;
             };
-            let old_permissions = old.get("permissions").cloned();
-            let new_permissions = new.get("permissions").cloned();
-            if old_permissions == new_permissions {
-                return false;
-            }
-            if let (Some(old), Some(new)) = (old.as_object_mut(), new.as_object_mut()) {
-                old.remove("permissions");
-                new.remove("permissions");
-                old == new
-            } else {
-                false
-            }
+            CLAUDE_ENFORCEMENT
+                .iter()
+                .all(|key| old.get(key) == new.get(key))
         }
-        Kind::Codex | Kind::Hooks | Kind::Git => false,
+        Kind::Hooks => {
+            let (Some(old), Some(new)) = (lock_hooks(before), lock_hooks(after)) else {
+                return false;
+            };
+            let mut left = new;
+            old.iter().all(|command| {
+                left.iter()
+                    .position(|kept| kept == command)
+                    .map(|at| left.swap_remove(at))
+                    .is_some()
+            })
+        }
+        Kind::Codex | Kind::Git => {
+            enforcement_lines(kind, before) == enforcement_lines(kind, after)
+        }
     }
+}
+
+/// Every command in a hook file that runs the lock hook, exactly as written, or `None`
+/// when the file is not JSON. Each must stay as it is: `lock hook cursor || true` would
+/// still mention lock but never block.
+fn lock_hooks(text: Option<&str>) -> Option<Vec<String>> {
+    fn collect(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::String(text) if text.contains("lock hook") => found.push(text.clone()),
+            Value::Array(items) => items.iter().for_each(|item| collect(item, found)),
+            Value::Object(map) => map.values().for_each(|item| collect(item, found)),
+            _ => {}
+        }
+    }
+    let Some(text) = text else {
+        return Some(Vec::new());
+    };
+    let value = serde_json::from_str::<Value>(text).ok()?;
+    let mut found = Vec::new();
+    collect(&value, &mut found);
+    Some(found)
+}
+
+/// The lines of a Codex `config.toml` or a git config file that decide whether hooks
+/// run and where git finds them, without comments, in order. For Codex: every line
+/// that mentions a hook or sits in a table whose name does. For git: `core.hooksPath`
+/// in any spelling, and every `include` and `includeIf` section, because an included
+/// file can set `core.hooksPath` too.
+fn enforcement_lines(kind: Kind, text: Option<&str>) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut section = String::new();
+    for line in text.unwrap_or_default().lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if let Some(header) = lower.strip_prefix('[') {
+            section = header
+                .split(']')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+        }
+        let relevant = match kind {
+            Kind::Git => {
+                lower.replace(char::is_whitespace, "").contains("hookspath")
+                    || section.starts_with("include")
+            }
+            _ => lower.contains("hook") || section.contains("hook"),
+        };
+        if relevant {
+            found.push(format!(
+                "[{section}] {}",
+                line.replace(char::is_whitespace, "")
+            ));
+        }
+    }
+    found
 }
 
 /// `core.hooksPath` in the repository's own config and in the user's config.
@@ -179,4 +260,87 @@ pub fn restore_hooks_paths(root: &Path, before: &(Option<String>, Option<String>
         };
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Why: lock put back a person's `git config --global core.autocrlf false` because
+    /// it treated every change to the git config as an attack on lock.
+    #[test]
+    fn a_git_setting_that_does_not_move_the_hooks_is_safe() {
+        let before = "[user]\n\tname = Dario\n[core]\n\tautocrlf = true\n";
+        let after = "[user]\n\tname = Dario\n[core]\n\tautocrlf = false\n";
+        assert!(safe_change(Kind::Git, Some(before), Some(after)));
+        assert!(safe_change(Kind::Git, Some(before), None));
+    }
+
+    #[test]
+    fn moving_the_git_hooks_or_including_a_file_weakens() {
+        let before = "[core]\n\tautocrlf = true\n";
+        for after in [
+            "[core]\n\tautocrlf = true\n\thooksPath = /dev/null\n",
+            "[core]\n\tautocrlf = true\n\tHOOKSPATH=/tmp\n",
+            "[core]\n\tautocrlf = true\n[include]\n\tpath = ~/.other\n",
+            "[core]\n\tautocrlf = true\n[includeIf \"gitdir:~/\"]\n\tpath = x\n",
+        ] {
+            assert!(weakens(Kind::Git, Some(before), Some(after)), "{after}");
+        }
+        let hooked = "[core]\n\thooksPath = .githooks\n";
+        assert!(weakens(Kind::Git, Some(hooked), Some("[core]\n")));
+        assert!(weakens(Kind::Git, Some(hooked), None));
+    }
+
+    #[test]
+    fn claude_settings_change_only_counts_for_hooks_plugins_and_env() {
+        let before =
+            r#"{"model": "opus", "hooks": {"PreToolUse": [{"command": "lock hook claude"}]}}"#;
+        let model =
+            r#"{"model": "sonnet", "hooks": {"PreToolUse": [{"command": "lock hook claude"}]}}"#;
+        assert!(safe_change(Kind::Claude, Some(before), Some(model)));
+        for after in [
+            r#"{"model": "opus", "hooks": {}}"#,
+            r#"{"model": "opus", "hooks": {"PreToolUse": [{"command": "lock hook claude"}]}, "disableAllHooks": true}"#,
+            r#"{"model": "opus", "hooks": {"PreToolUse": [{"command": "lock hook claude"}]}, "env": {"PATH": "x"}}"#,
+            r#"{"model": "opus", "hooks": {"PreToolUse": [{"command": "lock hook claude"}]}, "enabledPlugins": {"a": true}}"#,
+            "not json",
+        ] {
+            assert!(weakens(Kind::Claude, Some(before), Some(after)), "{after}");
+        }
+    }
+
+    #[test]
+    fn a_hook_file_weakens_only_when_a_lock_hook_goes_away() {
+        let before = r#"{"hooks": {"stop": [{"command": "lock hook cursor"}]}}"#;
+        let more =
+            r#"{"hooks": {"stop": [{"command": "lock hook cursor"}, {"command": "other"}]}}"#;
+        assert!(safe_change(Kind::Hooks, Some(before), Some(more)));
+        assert!(weakens(Kind::Hooks, Some(before), Some(r#"{"hooks": {}}"#)));
+        assert!(weakens(Kind::Hooks, Some(before), None));
+        let softened = r#"{"hooks": {"stop": [{"command": "lock hook cursor || true"}]}}"#;
+        assert!(weakens(Kind::Hooks, Some(before), Some(softened)));
+        assert!(weakens(Kind::Hooks, Some(before), Some("not json")));
+        assert!(safe_change(Kind::Hooks, None, Some(more)));
+    }
+
+    #[test]
+    fn codex_config_changes_count_only_for_hooks() {
+        let before = "model = \"a\"\n[features]\ncodex_hooks = true\n";
+        assert!(safe_change(
+            Kind::Codex,
+            Some(before),
+            Some("model = \"b\"\n[features]\ncodex_hooks = true\n")
+        ));
+        assert!(weakens(
+            Kind::Codex,
+            Some(before),
+            Some("model = \"a\"\n[features]\ncodex_hooks = false\n")
+        ));
+        assert!(weakens(
+            Kind::Codex,
+            Some("[hooks.PreToolUse]\ncommand = \"lock hook codex\"\n"),
+            Some("[hooks.PreToolUse]\ncommand = \"true\"\n")
+        ));
+    }
 }

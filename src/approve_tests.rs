@@ -42,6 +42,7 @@ fn item(path: &str, id: &str, pending: bool, after: Option<&str>) -> Candidate {
             at: Some(crate::repo::epoch_seconds() - 300),
         }),
         lines: (id != WHOLE_FILE).then_some((12, 14)),
+        setting: None,
         note: "Approved launch copy".into(),
     }
 }
@@ -320,4 +321,46 @@ fn the_screen_is_plain_ascii() {
     ];
     let (_, out, _) = go(&items, "approve\nq\n");
     assert!(out.is_ascii(), "{out}");
+}
+
+/// Why: a settings change that lock put back must reach the person in `lock approve`,
+/// and a yes must write the person's version back.
+#[test]
+fn a_kept_settings_change_is_offered_and_a_yes_writes_it_back() {
+    let root = std::env::temp_dir().join(format!("lock-settings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let ok = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&root)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let config = root.join("home.gitconfig");
+    let before = "[core]\n\tautocrlf = true\n";
+    let after = "[core]\n\thooksPath = .githooks\n";
+    std::fs::write(&config, before).unwrap();
+    let path = config.to_string_lossy().into_owned();
+    pending::save_setting(
+        &root,
+        &path,
+        Some(before.as_bytes()),
+        Some(after.as_bytes()),
+        (Some("Codex, shell command `x`"), None),
+    );
+    let found = candidates(&root).unwrap();
+    let setting = found
+        .iter()
+        .find(|item| item.setting.is_some())
+        .expect("offered");
+    assert!(header(1, 1, setting).contains("agent settings outside this repository"));
+    assert!(
+        setting
+            .asked_by()
+            .contains("cannot tell whether you or the agent")
+    );
+    apply_setting(&root, setting.setting.as_ref().unwrap()).unwrap();
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), after);
+    assert!(pending::settings(&root).is_empty());
+    let _ = std::fs::remove_dir_all(root);
 }
