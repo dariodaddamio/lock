@@ -123,9 +123,10 @@ impl View {
 
     /// Paths that mention `LOCKED:` in the worktree, the index, or HEAD. Shell snapshots
     /// use this, because a command can change attributes or ignore rules, and those must
-    /// not decide which files are protected.
-    pub fn marked_anywhere(root: &Path) -> Result<Vec<String>, String> {
-        let mut found = View::Worktree.marked(root)?;
+    /// not decide which files are protected. `worktree` is what `View::Worktree.marked`
+    /// found, which the caller also needs for `unsupported_among`.
+    pub fn marked_anywhere(root: &Path, worktree: &[String]) -> Result<Vec<String>, String> {
+        let mut found = worktree.to_vec();
         found.extend(View::Index.marked(root)?);
         if git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok() {
             found.extend(View::Commit("HEAD".into()).marked(root)?);
@@ -303,16 +304,18 @@ pub fn inventory(root: &Path, view: &View) -> Result<Locks, String> {
 
 /// Paths that contain `LOCKED:` but cannot hold markers. Those markers lock nothing.
 pub fn unsupported_markers(root: &Path) -> Result<Vec<String>, String> {
+    Ok(unsupported_among(root, &View::Worktree.marked(root)?))
+}
+
+/// The paths in `marked`, found in the working tree, that cannot hold markers.
+pub fn unsupported_among(root: &Path, marked: &[String]) -> Vec<String> {
     let whole =
         parse_file_locks(fs::read(root.join(FILE_LOCKS)).ok().as_deref()).unwrap_or_default();
-    let mut paths = Vec::new();
-    for path in View::Worktree.marked(root)? {
-        if supports_markers(&path) || whole.iter().any(|locked| eq(locked, &path)) {
-            continue;
-        }
-        paths.push(path);
-    }
-    Ok(paths)
+    marked
+        .iter()
+        .filter(|path| !supports_markers(path) && !whole.iter().any(|locked| eq(locked, path)))
+        .cloned()
+        .collect()
 }
 
 /// The locks in some files of a view. `whole` lists the whole-file locks of the view.

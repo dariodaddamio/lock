@@ -23,7 +23,8 @@ the installer remains the source of truth for release downloads and checksums.
 The scenarios run `lock` against real hook payloads and git states in a throwaway
 repository. CI runs them on Linux, macOS, and Windows for each pull request.
 
-To time the hooks, run `python3 tests/bench.py target/release/lock`.
+To time the hooks, run `python3 tests/bench.py target/release/lock`. To see the
+steps of one hook run, set `LOCK_TRACE=1`.
 
 ## What a pull request needs
 
