@@ -13,6 +13,12 @@
 - Snapshots of calls that never reported back no longer slow every check: each
   check verifies at most four of them, and the end of a turn verifies them all.
 - `LOCK_TRACE=1` prints the time of each step of a hook to stderr.
+- Every approval shows one plain card on every host: the file, the lock with its lines
+  and its note, the lines that change, who asked (agent, tool, command), what the
+  agent said, and what a yes allows. `lock approve` starts with a list of what waits,
+  no longer prints approval record file names, and shows colors in the classic
+  Windows console instead of raw color codes. `lock check` lists each change on one
+  line.
 
 ## 0.3.6 - November 29, 2026
 
