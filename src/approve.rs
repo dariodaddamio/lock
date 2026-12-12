@@ -30,6 +30,9 @@ struct Candidate {
     before_text: String,
     after_text: String,
     pending: Option<Pending>,
+    /// A change to agent settings outside the repository that lock put back after a
+    /// command; approving writes it back.
+    setting: Option<pending::Setting>,
     /// Where the region sits in the file now, and the note on its START marker.
     lines: Option<(usize, usize)>,
     note: String,
@@ -58,6 +61,16 @@ impl Candidate {
     /// Who asked, in plain words. A change in the working tree has no agent behind it
     /// that lock knows of.
     fn asked_by(&self) -> String {
+        if let Some(setting) = &self.setting {
+            let when = setting
+                .at
+                .map(|at| format!(" {}", age(crate::repo::epoch_seconds().saturating_sub(at))))
+                .unwrap_or_default();
+            return format!(
+                "unknown: it changed while {} ran{when}, and lock cannot tell whether you or the agent changed it",
+                setting.asked_by.as_deref().unwrap_or("an agent command")
+            );
+        }
         match &self.pending {
             Some(item) => {
                 let who = item.asked_by.as_deref().unwrap_or("an agent");
@@ -161,6 +174,7 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             before_text: item.before_text.clone(),
             after_text: item.after_text.clone(),
             pending: Some(item),
+            setting: None,
             lines,
             note,
         });
@@ -182,9 +196,45 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             before_text: problem.before.text.clone(),
             after_text: problem.after.map(|entry| entry.text).unwrap_or_default(),
             pending: None,
+            setting: None,
+        });
+    }
+    for setting in pending::settings(root) {
+        let now = fs::read(&setting.path)
+            .ok()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        if now != setting.before {
+            // The file changed again since lock put it back; the kept change is stale.
+            pending::forget_setting(root, &setting);
+            continue;
+        }
+        found.push(Candidate {
+            path: setting.path.clone(),
+            id: card::SETTINGS.into(),
+            before: setting.before.as_deref().map(|text| hash(text.as_bytes())),
+            after: setting.after.as_deref().map(|text| hash(text.as_bytes())),
+            before_text: setting.before.clone().unwrap_or_default(),
+            after_text: setting.after.clone().unwrap_or_default(),
+            pending: None,
+            lines: None,
+            note: String::new(),
+            setting: Some(setting),
         });
     }
     Ok(found)
+}
+
+/// Writes a kept settings change back, and takes it into every running snapshot so
+/// the check after an agent command keeps it.
+fn apply_setting(root: &Path, setting: &pending::Setting) -> Result<(), String> {
+    match &setting.after {
+        Some(text) => fs::write(&setting.path, text),
+        None => fs::remove_file(&setting.path),
+    }
+    .map_err(|error| format!("could not write {}: {error}", setting.path))?;
+    crate::watch::keep_setting(root, &setting.path);
+    pending::forget_setting(root, setting);
+    Ok(())
 }
 
 /// Colors only for a terminal that shows them: not when `NO_COLOR` is set to a value
@@ -322,6 +372,10 @@ impl Review for Real<'_> {
     }
 
     fn approve(&self, change: &Candidate) -> Result<String, String> {
+        if let Some(setting) = &change.setting {
+            apply_setting(self.root, setting)?;
+            return Ok(String::new());
+        }
         let file = record(
             self.root,
             &change.path,
@@ -578,11 +632,17 @@ fn review(
         match answer {
             Answer::Yes => {
                 let file = ui.approve(change)?;
-                writeln!(out, "Approved. The record is in {APPROVALS}/.")
-                    .map_err(|error| error.to_string())?;
+                if file.is_empty() {
+                    writeln!(out, "Approved. Your version of the file is back.")
+                } else {
+                    writeln!(out, "Approved. The record is in {APPROVALS}/.")
+                }
+                .map_err(|error| error.to_string())?;
                 summary.approved += 1;
                 summary.retry |= change.pending.is_some();
-                summary.files.push(file);
+                if !file.is_empty() {
+                    summary.files.push(file);
+                }
                 at += 1;
             }
             Answer::All => {
@@ -616,7 +676,9 @@ fn review(
                         .map_err(|error| error.to_string())?;
                     summary.approved += 1;
                     summary.retry |= change.pending.is_some();
-                    summary.files.push(file);
+                    if !file.is_empty() {
+                        summary.files.push(file);
+                    }
                 }
                 at = total;
             }
@@ -637,6 +699,13 @@ fn review(
 
 pub fn run(root: &Path, filters: &[String], reason: Option<&str>) -> Result<i32, String> {
     require_person("lock approve")?;
+    let removed = crate::watch::remove_finished(root)?;
+    if removed > 0 {
+        println!(
+            "Lock removed {removed} leftover snapshot{} of agent calls that have ended.\n",
+            if removed == 1 { "" } else { "s" }
+        );
+    }
     if crate::watch::agent_running(root) {
         // The check after that command undoes any approval made while it ran, because
         // an agent could fake a terminal. lock cannot tell the two apart.
