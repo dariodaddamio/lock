@@ -11,7 +11,7 @@
   seconds, under the hook's own 50-second limit, and its message says that another
   agent's check is running. The call is still blocked when the wait runs out.
 - Snapshots of calls that never reported back no longer slow every check: each
-  check verifies at most four of them, and the end of a turn reads only its own.
+  check verifies at most four of them, and the end of a turn verifies them all.
 - `LOCK_TRACE=1` prints the time of each step of a hook to stderr.
 
 ## 0.3.6 - November 29, 2026
