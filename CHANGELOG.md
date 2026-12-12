@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Many agents in one repository no longer block each other. Each check before a
+  shell command held the repository's snapshot lock while it asked git for every
+  locked file and copied them, which took seconds on a large repository and more
+  on a busy disk, so other agents' calls waited and were blocked after 5 seconds
+  with `could not synchronize locked snapshots ... (os error 33)`. The copy is now
+  made before the check takes the lock and confirmed under it; the wait is 40
+  seconds, under the hook's own 50-second limit, and its message says that another
+  agent's check is running. The call is still blocked when the wait runs out.
+- Snapshots of calls that never reported back no longer slow every check: each
+  check verifies at most four of them, and the end of a turn reads only its own.
+- `LOCK_TRACE=1` prints the time of each step of a hook to stderr.
+
 ## 0.3.6 - November 29, 2026
 
 - A shell or MCP command can no longer write lock's own state. Before, a command
