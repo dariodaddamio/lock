@@ -29,6 +29,7 @@ pub const CHAT_LINES: usize = 12;
 pub const PROMPT_LINES: usize = 6;
 const COMMAND_CHARS: usize = 100;
 const LABEL: usize = 13;
+const VALUE_WIDTH: usize = 64;
 
 /// Who asked for the changes this process handles: set once, from the hook input.
 static REQUESTER: OnceLock<(String, Option<String>)> = OnceLock::new();
@@ -125,15 +126,35 @@ pub fn summary(change: &Change) -> String {
 /// What a yes allows, in one sentence.
 pub fn effect(change: &Change) -> &'static str {
     match (change.id == WHOLE_FILE, change.after.is_some()) {
-        (false, true) => "this exact text replaces the locked text, once. The lock stays on.",
+        (false, true) => "this exact new text is allowed once. The lock stays on.",
         (false, false) => "the lock and the text inside it are removed.",
-        (true, true) => "the file gets this exact content, once. The file stays locked.",
+        (true, true) => "this exact new content is allowed once. The file stays locked.",
         (true, false) => "the file is deleted.",
     }
 }
 
+/// One field of the card. A long value wraps between words, under the value, so the
+/// card stays within 80 columns.
 pub fn field(label: &str, value: &str) -> String {
-    format!("  {label:<LABEL$}{value}\n")
+    let mut lines: Vec<String> = Vec::new();
+    for word in value.split(' ') {
+        match lines.last_mut() {
+            Some(line) if line.len() + 1 + word.len() <= VALUE_WIDTH => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    let pad = " ".repeat(LABEL + 2);
+    let mut text = format!(
+        "  {label:<LABEL$}{}\n",
+        lines.first().map_or("", String::as_str)
+    );
+    for line in lines.iter().skip(1) {
+        text.push_str(&format!("{pad}{line}\n"));
+    }
+    text
 }
 
 /// The diff lines of a card, at most `limit`, each indented under the fields.
