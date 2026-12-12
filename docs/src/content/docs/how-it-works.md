@@ -121,7 +121,7 @@ that another agent's check is running, and running the call again is safe.
 A call that another hook blocks, or that is interrupted, never reports back, so
 its snapshot stays until the agent's turn ends, or six hours at most. Each check
 verifies a few of these snapshots, the ones verified longest ago, so their number
-does not slow every check down.
+does not slow every check down. The end of each turn verifies all of them.
 
 To see where a check spends its time, set `LOCK_TRACE=1`: each hook then prints
 the time of each step to stderr.

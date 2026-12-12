@@ -433,8 +433,17 @@ impl Prepared {
     fn commit(mut self, name: &str) -> Result<(), String> {
         let root = self.root.clone();
         let dir = runs(&root).join(name);
-        fs::rename(&self.dir, &dir)
-            .map_err(|error| format!("could not copy locked files: {error}"))?;
+        // On Windows a virus scanner or indexer can hold a file that was just written,
+        // and then the rename fails for a moment. A rename that keeps failing blocks
+        // the call, like any other error.
+        let mut tries = 0;
+        while let Err(error) = fs::rename(&self.dir, &dir) {
+            tries += 1;
+            if tries == 20 {
+                return Err(format!("could not copy locked files: {error}"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         self.committed = true;
         fs::create_dir_all(marker_dir(&root)).map_err(|error| error.to_string())?;
         fs::write(marker(&root, name), &self.seal)
@@ -477,12 +486,22 @@ pub fn before(
     // never reached its after-check, such as one that failed or was interrupted on a
     // host that sends no call id. Taking a new snapshot over it would make that run's
     // changes the new baseline, so it is settled first.
-    if let Found::Sealed(earlier) = open(root, &name) {
-        if let Some(message) = settle(root, &earlier)? {
-            eprintln!("{message}");
+    // A broken one under the same key is settled like the sweep settles it, so it
+    // cannot stand in the way of the new copy.
+    match open(root, &name) {
+        Found::Sealed(earlier) => {
+            if let Some(message) = settle(root, &earlier)? {
+                eprintln!("{message}");
+            }
+            discard(root, &name);
         }
-        discard(root, &name);
+        Found::Broken => {
+            discard(root, &name);
+            eprintln!("{}", fail_closed(root)?);
+        }
+        Found::Missing => {}
     }
+    remove_abandoned_copies(root);
     let ready = ready.filter(Prepared::current);
     crate::trace::step(if ready.is_some() {
         "before: copy made before the lock is current"
@@ -722,6 +741,12 @@ fn act_on(root: &Path, suspects: &[String]) -> Result<Vec<String>, String> {
 /// copies left by a check that was killed are removed here too.
 fn sweep(root: &Path, limit: Option<usize>) -> Result<Vec<String>, String> {
     let messages = act_on(root, &inspect(root, limit.unwrap_or(usize::MAX)))?;
+    remove_abandoned_copies(root);
+    Ok(messages)
+}
+
+/// Removes private copies left by a check that was killed before it ended.
+fn remove_abandoned_copies(root: &Path) {
     if let Ok(entries) = fs::read_dir(runs(root)) {
         for entry in entries.flatten() {
             let old = entry
@@ -740,13 +765,12 @@ fn sweep(root: &Path, limit: Option<usize>) -> Result<Vec<String>, String> {
             }
         }
     }
-    Ok(messages)
 }
 
 /// The snapshots that say they belong to `session`. Only each manifest is read, which
 /// is cheap however many snapshots there are; the caller verifies each one it uses
 /// with `open`. A snapshot whose manifest was changed to hide its session is found
-/// broken when `inspect` comes to it.
+/// broken by the full sweep at the end of each turn.
 fn of_session(root: &Path, session: &str) -> Vec<String> {
     names(root)
         .into_iter()
@@ -927,7 +951,9 @@ impl Judge<'_> {
 /// when lock put something back.
 /// At the end of a turn: checks each background command of the session.
 pub fn settle_background(root: &Path, session: &str) -> Result<Option<String>, String> {
-    let mut messages = sweep(root, Some(SWEEP_PER_EVENT))?;
+    // The turn ends once, so every snapshot is verified here, whatever order `inspect`
+    // would pick: the order comes from a file's modified time, which an agent can set.
+    let mut messages = sweep(root, None)?;
     for name in of_session(root, session) {
         let Found::Sealed(snapshot) = open(root, &name) else {
             continue;
