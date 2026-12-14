@@ -482,3 +482,158 @@ fn lock_hash(text: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
+
+fn call(
+    dir: &Path,
+    session: &str,
+    id: &str,
+    event: &str,
+    tool: &str,
+    input: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({
+        "cwd": dir,
+        "session_id": session,
+        "tool_use_id": id,
+        "hook_event_name": event,
+        "tool_name": tool,
+        "tool_input": input,
+        "permission_mode": "default",
+    })
+}
+
+/// Why: with many agents in one repository, each hook event waited for every other
+/// agent's whole check, and calls were blocked with "could not synchronize locked
+/// snapshots". Many events at once, in a repository that holds leftover snapshots of
+/// calls that never reported back, must all get their answer, and a locked change made
+/// meanwhile must still be put back.
+#[test]
+fn many_agents_at_once_are_not_blocked_and_locked_changes_are_still_caught() {
+    let (dir, home) = installed_repo_and_home("concurrent");
+    fs::write(dir.join("src/free.ts"), "export const free = 1;\n").unwrap();
+    for n in 0..30 {
+        let left = call(
+            &dir,
+            "other",
+            &format!("left{n}"),
+            "PreToolUse",
+            "Bash",
+            serde_json::json!({ "command": format!("denied by another hook {n}") }),
+        );
+        let out = hook_at_home(&dir, &home, &left);
+        assert!(!out.contains("\"deny\""), "{out}");
+    }
+    let tamper = serde_json::json!({ "command": "sed -i s/Pay/Free/ src/app.ts" });
+    let out = hook_at_home(
+        &dir,
+        &home,
+        &call(&dir, "s1", "tamper", "PreToolUse", "Bash", tamper.clone()),
+    );
+    assert!(!out.contains("\"deny\""), "{out}");
+
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(14));
+    let mut workers = Vec::new();
+    for n in 0..8 {
+        let (dir, home, barrier) = (dir.clone(), home.clone(), barrier.clone());
+        workers.push(std::thread::spawn(move || {
+            let input = serde_json::json!({ "command": format!("echo agent {n}") });
+            let id = format!("pair{n}");
+            barrier.wait();
+            let pre = hook_at_home(
+                &dir,
+                &home,
+                &call(
+                    &dir,
+                    &format!("agent{n}"),
+                    &id,
+                    "PreToolUse",
+                    "Bash",
+                    input.clone(),
+                ),
+            );
+            let post = hook_at_home(
+                &dir,
+                &home,
+                &call(
+                    &dir,
+                    &format!("agent{n}"),
+                    &id,
+                    "PostToolUse",
+                    "Bash",
+                    input,
+                ),
+            );
+            vec![pre, post]
+        }));
+    }
+    for n in 0..4 {
+        let (dir, home, barrier) = (dir.clone(), home.clone(), barrier.clone());
+        workers.push(std::thread::spawn(move || {
+            let edit = serde_json::json!({
+                "file_path": dir.join("src/free.ts"),
+                "old_string": "export const free = 1;",
+                "new_string": format!("export const free = {n};"),
+            });
+            barrier.wait();
+            vec![hook_at_home(
+                &dir,
+                &home,
+                &call(
+                    &dir,
+                    &format!("editor{n}"),
+                    &format!("edit{n}"),
+                    "PreToolUse",
+                    "Edit",
+                    edit,
+                ),
+            )]
+        }));
+    }
+    let locked = {
+        let (dir, home, barrier) = (dir.clone(), home.clone(), barrier.clone());
+        std::thread::spawn(move || {
+            let edit = serde_json::json!({
+                "file_path": dir.join("src/app.ts"),
+                "old_string": "Pay for what you ship.",
+                "new_string": "Edited.",
+            });
+            barrier.wait();
+            hook_at_home(
+                &dir,
+                &home,
+                &call(&dir, "s9", "locked-edit", "PreToolUse", "Edit", edit),
+            )
+        })
+    };
+    barrier.wait();
+    let changed = tagline(&dir).replace("Pay for what you ship.", "Free for what you ship.");
+    fs::write(dir.join("src/app.ts"), changed).unwrap();
+    let tampered = hook_at_home(
+        &dir,
+        &home,
+        &call(&dir, "s1", "tamper", "PostToolUse", "Bash", tamper),
+    );
+
+    let answers: Vec<String> = workers
+        .into_iter()
+        .flat_map(|worker| worker.join().unwrap())
+        .collect();
+    assert_eq!(answers.len(), 20);
+    for answer in &answers {
+        assert!(!answer.contains("\"deny\""), "{answer}");
+        assert!(!answer.contains("could not"), "{answer}");
+        assert!(!answer.contains("took too long"), "{answer}");
+    }
+    let locked = locked.join().unwrap();
+    assert!(locked.contains("\"deny\""), "{locked}");
+    assert!(tampered.contains("put it back"), "{tampered}");
+    assert!(
+        tagline(&dir).contains("Pay for what you ship."),
+        "{tampered}"
+    );
+    let left: Vec<_> = fs::read_dir(dir.join(".git/lock/runs"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(left.len(), 30, "only the leftover calls keep a snapshot");
+}

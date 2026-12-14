@@ -26,6 +26,7 @@ mod pending;
 mod regions;
 mod repo;
 mod shell;
+mod trace;
 mod update;
 mod watch;
 
@@ -175,10 +176,12 @@ fn hook_run(host: hook::Host) -> Result<i32, String> {
 }
 
 fn main() {
+    trace::begin();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = run(&args).unwrap_or_else(|error| {
         eprintln!("lock: {error}");
         1
     });
+    trace::step("exit");
     std::process::exit(code);
 }
