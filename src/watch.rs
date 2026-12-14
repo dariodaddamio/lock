@@ -38,6 +38,8 @@ use std::time::{Duration, Instant};
 /// A copy older than this belongs to a command that never reported back.
 const STALE_SECONDS: u64 = 6 * 60 * 60;
 const MANIFEST: &str = "manifest.json";
+/// Agents running at once in one repository queue here; each check holds the lock briefly.
+const SYNCHRONIZE_WAIT_SECONDS: u64 = 60;
 
 /// Held for one hook transaction, including approval recording and snapshot cleanup.
 /// The OS releases it on process exit; never unlink this shared coordination file.
@@ -51,15 +53,19 @@ pub fn synchronize(root: &Path) -> Result<File, String> {
         .truncate(false)
         .open(directory.join("watch.lock"))
         .map_err(|error| format!("could not open snapshot coordination: {error}"))?;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(SYNCHRONIZE_WAIT_SECONDS);
     loop {
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => return Ok(file),
-            Err(error)
-                if error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(10));
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "another agent's lock check on this repository was still running after \
+                         {SYNCHRONIZE_WAIT_SECONDS} s, so this call was not checked and was blocked; \
+                         run it again"
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(25));
             }
             Err(error) => return Err(format!("could not synchronize locked snapshots: {error}")),
         }
