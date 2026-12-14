@@ -105,3 +105,76 @@ pub fn list(root: &Path) -> Vec<Pending> {
         })
         .collect()
 }
+
+/// A change to an agent's settings outside the repository that lock put back after a
+/// command, kept so a person can apply it again with `lock approve`. Lock cannot tell
+/// whether the command or the person made it while the command ran.
+#[derive(Clone, Debug)]
+pub struct Setting {
+    pub file: PathBuf,
+    /// The settings file, as an absolute path.
+    pub path: String,
+    /// The file as lock put it back, and as the change had it; `None` when absent.
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub asked_by: Option<String>,
+    pub at: Option<u64>,
+}
+
+fn settings_dir(root: &Path) -> PathBuf {
+    git_dir(root).join("lock").join("settings")
+}
+
+pub fn save_setting(
+    root: &Path,
+    path: &str,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+    requester: (Option<&str>, Option<&str>),
+) {
+    if DRY_RUN.load(Ordering::SeqCst) {
+        return;
+    }
+    let text =
+        |bytes: Option<&[u8]>| bytes.map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+    let record = json!({
+        "path": path,
+        "before": text(before),
+        "after": text(after),
+        "askedBy": requester.0,
+        "at": crate::repo::epoch_seconds(),
+    });
+    let dir = settings_dir(root);
+    let file = dir.join(format!("{}.json", &hash(path.as_bytes())[..16]));
+    if fs::create_dir_all(&dir).is_ok() && fs::write(&file, format!("{record:#}\n")).is_ok() {
+        crate::watch::keep_state(root, &file);
+    }
+}
+
+pub fn settings(root: &Path) -> Vec<Setting> {
+    let Ok(entries) = fs::read_dir(settings_dir(root)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let value: Value = serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
+            let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
+            Some(Setting {
+                file: entry.path(),
+                path: text("path")?,
+                before: text("before"),
+                after: text("after"),
+                asked_by: text("askedBy"),
+                at: value.get("at").and_then(Value::as_u64),
+            })
+        })
+        .collect()
+}
+
+/// Drops a kept settings change, after a person applied it or it went stale.
+pub fn forget_setting(root: &Path, setting: &Setting) {
+    if fs::remove_file(&setting.file).is_ok() {
+        crate::watch::keep_state(root, &setting.file);
+    }
+}

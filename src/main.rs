@@ -21,6 +21,7 @@ mod guard;
 mod head;
 mod hook;
 mod install;
+mod owner;
 mod patch;
 mod paths;
 mod pending;

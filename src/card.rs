@@ -24,6 +24,10 @@ pub struct Change<'a> {
     pub agent_says: Option<&'a str>,
 }
 
+/// The id of a kept change to agent settings outside the repository; see
+/// `pending::Setting`.
+pub const SETTINGS: &str = "settings";
+
 /// How many diff lines a card shows before it says how many more there are.
 pub const CHAT_LINES: usize = 12;
 pub const PROMPT_LINES: usize = 6;
@@ -65,6 +69,9 @@ pub fn describe(host: &str, tool: &str, command: Option<&str>) -> String {
 pub fn lock_name(id: &str, lines: Option<(usize, usize)>) -> String {
     if id == WHOLE_FILE {
         return "whole file".into();
+    }
+    if id == SETTINGS {
+        return "agent settings outside this repository".into();
     }
     match lines {
         Some((first, last)) => format!("\"{id}\", lines {first}-{last}"),
@@ -125,6 +132,9 @@ pub fn summary(change: &Change) -> String {
 
 /// What a yes allows, in one sentence.
 pub fn effect(change: &Change) -> &'static str {
+    if change.id == SETTINGS {
+        return "your version of this file is written back. Agents still cannot change its hook settings.";
+    }
     match (change.id == WHOLE_FILE, change.after.is_some()) {
         (false, true) => "this exact new text is allowed once. The lock stays on.",
         (false, false) => "the lock and the text inside it are removed.",

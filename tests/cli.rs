@@ -393,6 +393,8 @@ fn tagline(dir: &Path) -> String {
     fs::read_to_string(dir.join("src/app.ts")).unwrap()
 }
 
+const LOCK_HOOKS: &str = "{\"hooks\":{\"stop\":[{\"command\":\"lock hook cursor\"}]}}\n";
+
 #[test]
 fn a_command_cannot_remove_hook_files_in_the_user_config() {
     let (dir, home) = installed_repo_and_home("user-hooks");
@@ -400,7 +402,7 @@ fn a_command_cannot_remove_hook_files_in_the_user_config() {
     let cursor = home.join(".cursor/hooks.json");
     for file in [&codex, &cursor] {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "{\"hooks\":{\"Stop\":[]}}\n").unwrap();
+        fs::write(file, LOCK_HOOKS).unwrap();
     }
     hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "rm hooks"));
     fs::remove_file(&codex).unwrap();
@@ -408,10 +410,7 @@ fn a_command_cannot_remove_hook_files_in_the_user_config() {
     let out = hook_at_home(&dir, &home, &shell(&dir, "PostToolUse", "rm hooks"));
     assert!(out.contains("hooks.json"), "{out}");
     for file in [&codex, &cursor] {
-        assert_eq!(
-            fs::read_to_string(file).unwrap(),
-            "{\"hooks\":{\"Stop\":[]}}\n"
-        );
+        assert_eq!(fs::read_to_string(file).unwrap(), LOCK_HOOKS);
     }
 }
 
@@ -421,6 +420,7 @@ fn an_edit_to_a_hook_file_in_the_user_config_is_refused() {
     for file in [".codex/hooks.json", ".cursor/hooks.json"] {
         let path = home.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, LOCK_HOOKS).unwrap();
         let out = hook_at_home(
             &dir,
             &home,
@@ -636,4 +636,48 @@ fn many_agents_at_once_are_not_blocked_and_locked_changes_are_still_caught() {
         .flatten()
         .collect();
     assert_eq!(left.len(), 30, "only the leftover calls keep a snapshot");
+}
+
+/// Why: a person ran `git config --global core.autocrlf false` while an agent's
+/// command ran, and lock put the old git config back as if the agent had done it.
+/// A change that does not touch what keeps lock running is never undone.
+#[test]
+fn a_persons_unrelated_git_setting_survives_an_agent_command() {
+    let (dir, home) = installed_repo_and_home("person-gitconfig");
+    let config = home.join(".gitconfig");
+    fs::write(
+        &config,
+        "[user]\n\tname = Dario\n[core]\n\tautocrlf = true\n",
+    )
+    .unwrap();
+    hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "npm run build"));
+    let person = "[user]\n\tname = Dario\n[core]\n\tautocrlf = false\n";
+    fs::write(&config, person).unwrap();
+    let out = hook_at_home(&dir, &home, &shell(&dir, "PostToolUse", "npm run build"));
+    assert_eq!(fs::read_to_string(&config).unwrap(), person, "{out}");
+    assert!(!out.contains("put it back"), "{out}");
+}
+
+/// Why: a change that moves the git hooks is put back, because lock cannot tell a
+/// person's change from the command's, but it is kept so a person can apply it
+/// again with `lock approve` instead of losing it.
+#[test]
+fn a_hooks_path_change_during_a_command_is_put_back_and_kept_for_approval() {
+    let (dir, home) = installed_repo_and_home("person-hookspath");
+    let config = home.join(".gitconfig");
+    let before = "[core]\n\tautocrlf = true\n";
+    fs::write(&config, before).unwrap();
+    hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "setup"));
+    let changed = "[core]\n\tautocrlf = true\n\thooksPath = /tmp/elsewhere\n";
+    fs::write(&config, changed).unwrap();
+    let out = hook_at_home(&dir, &home, &shell(&dir, "PostToolUse", "setup"));
+    assert_eq!(fs::read_to_string(&config).unwrap(), before, "{out}");
+    assert!(out.contains("lock approve"), "{out}");
+    let kept: Vec<_> = fs::read_dir(dir.join(".git/lock/settings"))
+        .unwrap()
+        .flatten()
+        .map(|entry| fs::read_to_string(entry.path()).unwrap())
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].contains("/tmp/elsewhere"), "{}", kept[0]);
 }

@@ -248,7 +248,7 @@ CFG="$(cd "$CLAUDE_CONFIG_DIR" && (pwd -W 2>/dev/null || pwd))"
 expect "agent cannot turn Claude Code hooks off in user settings" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CFG"'/settings.json","content":"{\u0022disableAllHooks\u0022: true}"}}')"
 mkdir -p "$CODEX_HOME"; CDX="$(cd "$CODEX_HOME" && (pwd -W 2>/dev/null || pwd))"
 expect "agent cannot turn Codex hooks off" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CDX"'/config.toml","content":"[features]\nhooks = false\n"}}')"
-expect "agent cannot change Codex settings" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CDX"'/config.toml","content":"model = 1\n"}}')"
+expect "agent may change Codex settings that do not touch hooks" allow "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CDX"'/config.toml","content":"model = 1\n"}}')"
 expect "agent cannot move the git hooks by editing .git/config" deny "$(j '{"cwd":"ROOT","tool_name":"Edit","tool_input":{"file_path":"ROOT/.git/config","old_string":"[core]","new_string":"[core]\n\thooksPath = /dev/null"}}')"
 agent "git config core.hooksPath /dev/null"
 check "a command that moves the git hooks is undone" '[ -z "$(git config --local --get core.hooksPath)" ] && case "$out" in *core.hooksPath*) true;; *) false;; esac'
@@ -601,7 +601,7 @@ check "a command that rewrites lock's snapshot is judged against the last commit
 echo 'printf "exit 0\n" > "$(git rev-parse --git-path hooks)/post-checkout"' > tools/add-hook.sh
 agent "sh tools/add-hook.sh"
 check "a command cannot add a git hook" '[ ! -e "$(git rev-parse --git-path hooks)/post-checkout" ]'
-mkdir -p "$CODEX_HOME"; echo '{"hooks":{}}' > "$CODEX_HOME/hooks.json"
+mkdir -p "$CODEX_HOME"; echo '{"hooks":{"Stop":[{"command":"lock hook codex"}]}}' > "$CODEX_HOME/hooks.json"
 echo 'rm -f "$CODEX_HOME/hooks.json"' > tools/unhook-home.sh
 agent "sh tools/unhook-home.sh"
 check "a command cannot remove Codex hooks in the user config" '[ -f "$CODEX_HOME/hooks.json" ] && case "$out" in *hooks.json*) true;; *) false;; esac'
