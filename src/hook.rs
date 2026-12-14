@@ -132,7 +132,7 @@ pub fn run(host: Host) -> i32 {
             std::thread::park();
         }
     }
-    match decision {
+    let code = match decision {
         Ok(Outcome::Allow) => {
             if let Host::Cursor = host {
                 println!("{}", json!({ "permission": "allow" }));
@@ -186,7 +186,11 @@ pub fn run(host: Host) -> i32 {
             eprintln!("{reason}");
             2
         }
-    }
+    };
+    // The answer is out and the snapshot lock is released, so slow deletes no longer
+    // hold up the agent or other agents' checks.
+    crate::watch::empty_trash();
+    code
 }
 
 fn is_pre_event(payload: &Value) -> bool {
@@ -369,8 +373,37 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
     if is_pre_event(payload) && SAFE_TOOLS.contains(&tool.as_str()) {
         return Ok(Outcome::Allow);
     }
+    crate::trace::step("parsed the tool call");
+    // A shell command or a tool that lock cannot read is checked by what it changed, so
+    // its files are copied before it runs. The copy is the slow part of the check, so it
+    // is made before the snapshot lock is taken, and checked again under the lock in
+    // `watch::before`. An edit needs a copy only in rare cases, which make it under the
+    // lock. A copy that fails here is made again under the lock, where an error blocks.
+    let mut copies = Vec::new();
+    let mut warnings = Vec::new();
+    if is_pre_event(payload) && (is_shell || !EDIT_WORDS.iter().any(|word| tool.contains(word))) {
+        for candidate in &roots {
+            if let Ok(copy) = watch::prepare(candidate, session, background) {
+                warnings.push((candidate.clone(), unsupported_warning(&copy.unsupported)));
+                copies.push(copy);
+            }
+        }
+    }
+    let warn_unsupported = |root: &Path| {
+        let warning = match warnings.iter().find(|(seen, _)| seen == root) {
+            Some((_, warning)) => warning.clone(),
+            None => crate::repo::unsupported_markers(root)
+                .ok()
+                .and_then(|paths| unsupported_warning(&paths)),
+        };
+        if let Some(warning) = warning {
+            eprintln!("{warning}");
+        }
+    };
     // Providers can run duplicate registrations concurrently. Hold every affected
     // root in a stable order until this event's reads, repairs and cleanup finish.
+    // Everything below may write lock's state or the working tree, or decides from
+    // what another check is writing, so it stays under the lock.
     let mut coordinated_roots: Vec<_> = roots.iter().collect();
     coordinated_roots.sort();
     let _watch_guards: Vec<_> = coordinated_roots
@@ -392,7 +425,7 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
                         "lock could not check what a background command changed: {error}. Run `lock check`."
                     )),
                 }
-                watch::prune(candidate, Some(session));
+                watch::prune(candidate, session);
                 ask::prune(candidate, session);
             }
             return Ok(if messages.is_empty() {
@@ -468,7 +501,7 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
             let key = other_key(&tool, call, input);
             for candidate in &roots {
                 warn_unsupported(candidate);
-                watch::before(candidate, session, &key, background)?;
+                watch::before(candidate, session, &key, background, &mut copies)?;
             }
             return Ok(Outcome::Allow);
         };
@@ -490,7 +523,7 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
         let key = shell_key(&command, call);
         for candidate in &roots {
             warn_unsupported(candidate);
-            watch::before(candidate, session, &key, background)?;
+            watch::before(candidate, session, &key, background, &mut copies)?;
         }
         return Ok(Outcome::Allow);
     } else if SAFE_TOOLS.contains(&tool.as_str()) {
@@ -504,14 +537,26 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
             // A tool that lock cannot read, such as an MCP tool, is checked by what it
             // changed.
             warn_unsupported(&root);
-            watch::before(&root, session, &other_key(&tool, call, input), false)?;
+            watch::before(
+                &root,
+                session,
+                &other_key(&tool, call, input),
+                false,
+                &mut copies,
+            )?;
             return Ok(Outcome::Allow);
         }
         changes
     } else {
         for candidate in &roots {
             warn_unsupported(candidate);
-            watch::before(candidate, session, &other_key(&tool, call, input), false)?;
+            watch::before(
+                candidate,
+                session,
+                &other_key(&tool, call, input),
+                false,
+                &mut copies,
+            )?;
         }
         return Ok(Outcome::Allow);
     };
@@ -523,7 +568,13 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
             .iter()
             .any(|change| may_alias_locked_file(&root, &change.path))
         {
-            watch::before(&root, session, &other_key(&tool, call, input), false)?;
+            watch::before(
+                &root,
+                session,
+                &other_key(&tool, call, input),
+                false,
+                &mut copies,
+            )?;
         }
         return Ok(Outcome::Allow);
     }
@@ -591,6 +642,7 @@ fn decide_nested_edit(
                 text(payload, &["session_id", "conversation_id"]).unwrap_or_default(),
                 &key,
                 false,
+                &mut Vec::new(),
             )?;
         }
         return Ok(Outcome::Allow);
@@ -653,14 +705,20 @@ fn reasons(refusals: &[Refusal]) -> String {
 
 /// Warns when `LOCKED:` appears in a file type that cannot hold markers, so a person
 /// does not believe a region is locked when it is not.
+fn unsupported_warning(paths: &[String]) -> Option<String> {
+    (!paths.is_empty()).then(|| format!(
+        "lock: warning: LOCKED: in unsupported file type{} (locks nothing): {}. Use a supported comment syntax, or lock the whole file in .locks/files.json.",
+        if paths.len() == 1 { "" } else { "s" },
+        paths.join(", ")
+    ))
+}
+
 fn warn_unsupported(root: &Path) {
-    match crate::repo::unsupported_markers(root) {
-        Ok(paths) if !paths.is_empty() => eprintln!(
-            "lock: warning: LOCKED: in unsupported file type{} (locks nothing): {}. Use a supported comment syntax, or lock the whole file in .locks/files.json.",
-            if paths.len() == 1 { "" } else { "s" },
-            paths.join(", ")
-        ),
-        _ => {}
+    if let Some(warning) = crate::repo::unsupported_markers(root)
+        .ok()
+        .and_then(|paths| unsupported_warning(&paths))
+    {
+        eprintln!("{warning}");
     }
 }
 
@@ -1318,6 +1376,8 @@ mod tests {
         // The deadline must stay below the hosts' default hook timeouts, so the deny
         // arrives before a host gives up and runs the tool call.
         const { assert!(super::WATCHDOG_SECONDS < 60) };
+        // A wait for another agent's check ends with its own message before this.
+        const { assert!(crate::watch::SYNCHRONIZE_WAIT_SECONDS < super::WATCHDOG_SECONDS) };
         super::ANSWERED.store(false, std::sync::atomic::Ordering::SeqCst);
         let answer = super::watchdog_answer(super::Host::Claude).expect("first answer");
         assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");

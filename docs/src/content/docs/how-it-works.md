@@ -108,6 +108,24 @@ A check that takes longer than 50 seconds is treated like any other error, and
 the tool call is blocked, because a host that waits too long for a hook runs the
 call anyway.
 
+### Many agents in one repository
+
+Checks in one repository take turns on one lock file in `.git/lock`, because they
+read and repair the same snapshots. The slow part of the check before a shell
+command, asking git which files hold locks and copying them, runs before a check
+takes its turn. In its turn the check only confirms that nothing changed since it
+made the copy, and makes the copy again if something did. A check waits at most
+40 seconds for its turn. If it still has none, the call is blocked with a message
+that another agent's check is running, and running the call again is safe.
+
+A call that another hook blocks, or that is interrupted, never reports back, so
+its snapshot stays until the agent's turn ends, or six hours at most. Each check
+verifies a few of these snapshots, the ones verified longest ago, so their number
+does not slow every check down. The end of each turn verifies all of them.
+
+To see where a check spends its time, set `LOCK_TRACE=1`: each hook then prints
+the time of each step to stderr.
+
 | Size | |
 | --- | --- |
 | Installed binary | 0.75 to 0.9 MB |
