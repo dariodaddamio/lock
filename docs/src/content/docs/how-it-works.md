@@ -62,7 +62,21 @@ cannot write an approval record, remove a whole-file lock, change or remove the
 lock hook entries, turn hooks off in its own settings in the repository or in your
 home folder, change or remove a hook file in your home folder, distrust the Codex
 hooks, or point git's `core.hooksPath` away from the commit check. An edit that
-would do one of these is refused, and a command that did is undone. `lock`'s own
+would do one of these is refused, and a command that did is undone. Only the parts
+of those files that keep `lock` running count: the hooks, the switches that turn
+them off, plugins and `env` in Claude Code's settings, hook lines in Codex's
+`config.toml`, each lock hook command in a hook file, and `core.hooksPath` and
+`include` sections in a git config. Anything else, such as `core.autocrlf` or the
+model, is never judged or put back.
+
+`lock` cannot tell whether a change to those settings came from the command or from
+you, in your own terminal, while the command ran. So it puts the change back but
+keeps it: `lock approve` shows it, and a yes writes your version back.
+
+A snapshot whose agent has exited, or whose foreground command started more than
+30 minutes ago (longer than any host lets one run), belongs to a call that has
+ended. `lock approve` removes those first, so it does not wait for agents that are
+no longer working. `lock`'s own
 state in `.git/lock/`, such as open in-chat approval prompts, and the git hooks
 folder work the same way: a command's change to them is undone before the command
 is judged. A command that changes the commit hook in any way, commits locked text

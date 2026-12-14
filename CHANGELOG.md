@@ -13,6 +13,16 @@
 - Snapshots of calls that never reported back no longer slow every check: each
   check verifies at most four of them, and the end of a turn verifies them all.
 - `LOCK_TRACE=1` prints the time of each step of a hook to stderr.
+- A person's change to their own settings is no longer undone. Lock put back the
+  whole `~/.gitconfig` (or agent settings file) whenever it changed during an agent
+  command, so `git config --global core.autocrlf false` typed in your own terminal
+  was reverted. Lock now compares only what keeps it running (`core.hooksPath` and
+  includes, the lock hook commands, hook switches, plugins and `env`). A change to
+  those is still put back, because lock cannot tell who made it, but it is kept and
+  `lock approve` can write it back.
+- `lock approve` no longer waits for agents that have finished. Each snapshot now
+  records the agent process that made it; snapshots of exited agents, and of
+  foreground calls older than 30 minutes, are removed when `lock approve` starts.
 - Every approval shows one plain card on every host: the file, the lock with its lines
   and its note, the lines that change, who asked (agent, tool, command), what the
   agent said, and what a yes allows. `lock approve` starts with a list of what waits,
