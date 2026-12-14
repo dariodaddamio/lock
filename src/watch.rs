@@ -397,6 +397,8 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
             .map(|dir| dir.to_string_lossy().into_owned())
             .collect::<Vec<_>>(),
         "hooksPath": [local, global],
+        "askedBy": crate::card::requester().0,
+        "agentSays": crate::card::requester().1,
         "inProgress": in_progress(root),
         "preCommitMode": file_mode(&root.join(&pre_commit)),
     });
@@ -574,6 +576,14 @@ impl Snapshot {
         fs::read(self.dir.join(name))
             .map(|bytes| Some(Some(bytes)))
             .map_err(|error| format!("could not read snapshot copy of {path}: {error}"))
+    }
+
+    /// Who ran the command this snapshot was taken for, as the check before it heard.
+    fn requester(&self) -> (Option<&str>, Option<&str>) {
+        match self.field("askedBy") {
+            Some(asked_by) => (Some(asked_by), self.field("agentSays")),
+            None => crate::card::requester(),
+        }
     }
 
     fn fresh(&self) -> bool {
@@ -1133,7 +1143,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         return Ok(state_note);
     }
     let mut undone: Vec<String> = Vec::new();
-    let mut put_back: Vec<(String, String)> = Vec::new();
+    let mut put_back: Vec<ask::Ask> = Vec::new();
     let copied = snapshot.files();
 
     // The lock configuration: an agent may add whole-file locks and nothing else.
@@ -1327,8 +1337,21 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
                 to,
                 &String::from_utf8_lossy(now.as_deref().unwrap_or_default()),
             ),
+            snapshot.requester(),
         );
-        put_back.push((path.clone(), WHOLE_FILE.to_string()));
+        put_back.push(ask::Ask {
+            path: path.clone(),
+            id: WHOLE_FILE.to_string(),
+            before: None,
+            after: None,
+            before_text: String::from_utf8_lossy(before.as_deref().unwrap_or_default())
+                .into_owned(),
+            after_text: now
+                .as_deref()
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
+            lines: None,
+            note: String::new(),
+        });
     }
 
     // Locked regions inside files.
@@ -1376,8 +1399,18 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
                     next.map(|candidate| candidate.text.as_str())
                         .unwrap_or_default(),
                 ),
+                snapshot.requester(),
             );
-            put_back.push((path.clone(), region.id.clone()));
+            put_back.push(ask::Ask {
+                path: path.clone(),
+                id: region.id.clone(),
+                before: None,
+                after: None,
+                before_text: region.text.clone(),
+                after_text: next.map(|candidate| candidate.text.clone()),
+                lines: Some(region.lines),
+                note: region.note.clone(),
+            });
             match next {
                 Some(_) => spliced.push(region.id.clone()),
                 None => whole_file = true,
@@ -1385,7 +1418,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         }
         // Only the locked bytes go back; the rest of the file keeps the command's
         // changes, its own bytes, and its line endings.
-        if whole_file && put_back.iter().any(|(done, _)| done == path) {
+        if whole_file && put_back.iter().any(|done| &done.path == path) {
             put(root, path, Some(&before))?;
             if now.is_none() {
                 brought_back.push(path.clone());
@@ -1416,19 +1449,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     }
     let mut lines = Vec::new();
     if !put_back.is_empty() {
-        let list: Vec<String> = put_back
-            .iter()
-            .map(|(path, id)| format!("{path} :: {id}"))
-            .collect();
-        let target = if put_back[0].1 == WHOLE_FILE {
-            &put_back[0].0
-        } else {
-            &put_back[0].1
-        };
-        lines.push(format!(
-            "lock: this command changed locked text, so lock put it back: {}. The command's other changes were kept. If this change is wanted, ask the user to run `lock approve {target}` in their own terminal, then run the same command again. Do not work around the lock.",
-            list.join(", ")
-        ));
+        lines.push(ask::put_back(&put_back, snapshot.requester()));
     }
     if !undone.is_empty() {
         lines.push(format!(

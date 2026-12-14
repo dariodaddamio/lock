@@ -41,7 +41,7 @@ The agent sends:
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
     "permissionDecision": "deny",
-    "permissionDecisionReason": "lock: src/pricing.ts :: pricing-copy is locked, so this edit was refused and nothing was written. ..."
+    "permissionDecisionReason": "Lock stopped this edit because it changes locked text. Nothing was written.\n\n  File         src/pricing.ts\n  Lock         \"pricing-copy\", lines 3-6\n  ..."
   }
 }
 ```

@@ -15,6 +15,7 @@
 
 mod approve;
 mod ask;
+mod card;
 mod doctor;
 mod guard;
 mod head;
@@ -95,19 +96,43 @@ fn check(args: &[String]) -> Result<i32, String> {
     // a change that no hook saw could also come from an agent without hooks or from a
     // process that an agent left running. `lock approve` shows the change and records
     // it, and it runs only for a person at a terminal.
-    for problem in &problems {
-        let (path, id) = (&problem.before.path, &problem.before.id);
-        let what = if problem.after.is_some() {
-            "changed"
-        } else {
-            "was removed"
-        };
-        let target = if id == WHOLE_FILE { path } else { id };
-        eprintln!(
-            "LOCKED {path} :: {id} {what} without approval. Run `lock approve {target}` in your own terminal, then commit again."
-        );
-    }
     if !problems.is_empty() {
+        eprintln!(
+            "Lock: {} locked change{} no approval:",
+            problems.len(),
+            if problems.len() == 1 {
+                " has"
+            } else {
+                "s have"
+            }
+        );
+        let mut targets: Vec<&str> = Vec::new();
+        for problem in &problems {
+            let (path, id) = (&problem.before.path, &problem.before.id);
+            let change = card::Change {
+                path,
+                id,
+                before: &problem.before.text,
+                after: problem.after.as_ref().map(|entry| entry.text.as_str()),
+                lines: None,
+                note: None,
+                asked_by: None,
+                agent_says: None,
+            };
+            eprintln!(
+                "  {path}  {}  {}",
+                card::lock_name(id, None),
+                card::summary(&change)
+            );
+            let target = if id == WHOLE_FILE { path } else { id };
+            if !targets.contains(&target.as_str()) {
+                targets.push(target);
+            }
+        }
+        eprintln!(
+            "Approve in your own terminal with `lock approve {}`, then commit again.",
+            targets.join(" ")
+        );
         return Ok(1);
     }
     println!("lock: no locked text changed since {label} without an approval.");
