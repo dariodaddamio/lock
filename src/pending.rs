@@ -17,6 +17,12 @@ pub struct Pending {
     pub after: Option<String>,
     pub before_text: String,
     pub after_text: String,
+    /// Which agent and tool asked, in plain words, if the record says.
+    pub asked_by: Option<String>,
+    /// What the agent said the change is for.
+    pub agent_says: Option<String>,
+    /// When the agent asked, in seconds since 1970.
+    pub at: Option<u64>,
 }
 
 /// While set, `save` writes nothing. `lock doctor` replays an edit to see whether it is
@@ -42,6 +48,7 @@ pub fn save(
     id: &str,
     before: (Option<String>, &str),
     after: (Option<String>, &str),
+    requester: (Option<&str>, Option<&str>),
 ) {
     if DRY_RUN.load(Ordering::SeqCst) {
         return;
@@ -55,6 +62,9 @@ pub fn save(
         "after": after.0,
         "beforeText": before.1,
         "afterText": after.1,
+        "askedBy": requester.0,
+        "agentSays": requester.1,
+        "at": crate::repo::epoch_seconds(),
     });
     // A failure to save only means the person sees no proposal to review; the block stands.
     let file = dir.join(key);
@@ -88,6 +98,9 @@ pub fn list(root: &Path) -> Vec<Pending> {
                 after: text("after"),
                 before_text: text("beforeText").unwrap_or_default(),
                 after_text: text("afterText").unwrap_or_default(),
+                asked_by: text("askedBy"),
+                agent_says: text("agentSays"),
+                at: value.get("at").and_then(Value::as_u64),
             })
         })
         .collect()

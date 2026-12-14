@@ -28,6 +28,16 @@ pub enum Host {
     Cursor,
 }
 
+impl Host {
+    pub fn name(self) -> &'static str {
+        match self {
+            Host::Claude => "Claude Code",
+            Host::Codex => "Codex",
+            Host::Cursor => "Cursor",
+        }
+    }
+}
+
 /// Agent configuration that keeps this hook running. An agent may edit these files
 /// but may not take the hook out or switch hooks off.
 pub const HOOK_CONFIGS: [&str; 4] = [
@@ -249,7 +259,11 @@ pub(crate) fn format_message(host: Host, kind: &str, message: &str) -> Value {
             "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": message }
         }),
         Host::Cursor if kind == "deny" => {
-            json!({ "permission": "deny", "user_message": message, "agent_message": message })
+            // The person reads the card and how to approve it; the agent reads all of it.
+            let person = message
+                .split_once(&format!("\n{}", crate::ask::AGENT))
+                .map_or(message, |(person, _)| person.trim_end());
+            json!({ "permission": "deny", "user_message": person, "agent_message": message })
         }
         Host::Cursor => json!({ "additional_context": message }),
     }
@@ -369,6 +383,14 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
     let is_shell = SHELL_TOOLS.contains(&tool.as_str()) || (input.is_null() && command.is_some());
     let background =
         tool == "monitor" || input.get("run_in_background") == Some(&Value::Bool(true));
+    crate::card::set_requester(
+        crate::card::describe(
+            host.name(),
+            text(payload, &["tool_name", "toolName"]).unwrap_or_default(),
+            command.as_deref().filter(|_| is_shell),
+        ),
+        text(input, &["description"]).map(str::to_string),
+    );
 
     if is_pre_event(payload) && SAFE_TOOLS.contains(&tool.as_str()) {
         return Ok(Outcome::Allow);
@@ -1291,12 +1313,17 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
                 WHOLE_FILE,
                 (from.clone(), before.unwrap_or_default()),
                 (to.clone(), after.unwrap_or_default()),
+                crate::card::requester(),
             );
             blocked.push(Ask {
                 path: path.to_string(),
                 id: WHOLE_FILE.to_string(),
                 before: from,
                 after: to,
+                before_text: before.unwrap_or_default().to_string(),
+                after_text: after.map(str::to_string),
+                lines: None,
+                note: String::new(),
             });
         }
     }
@@ -1339,32 +1366,25 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
                     next.map(|candidate| candidate.text.as_str())
                         .unwrap_or_default(),
                 ),
+                crate::card::requester(),
             );
             blocked.push(Ask {
                 path: path.to_string(),
                 id: region.id,
                 before: Some(region.hash),
                 after: to,
+                before_text: region.text,
+                after_text: next.map(|candidate| candidate.text.clone()),
+                lines: Some(region.lines),
+                note: region.note,
             });
         }
     }
     if blocked.is_empty() {
         return Ok(None);
     }
-    let what = if blocked.len() == 1 && blocked[0].id == WHOLE_FILE {
-        format!("{path} is locked as a whole file, and this tool call would change it.")
-    } else {
-        format!(
-            "{path} has locked regions that this tool call would change or remove: {}.",
-            blocked
-                .iter()
-                .map(|ask| format!("`{}`", ask.id))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
     Ok(Some(Refusal {
-        reason: format!("lock: {what} {}", approve_hint(&blocked[0].id, path)),
+        reason: crate::ask::blocked(&blocked),
         asks: blocked,
     }))
 }

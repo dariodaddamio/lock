@@ -37,7 +37,7 @@ before it runs, and your own edits need an approval too, so for these you run
 text, it shows a header with the file, the kind of lock, where the change came from,
 and the number of lines that changed, followed by the diff:
 
-![lock approve shows the change, a short header, and the diff of the locked region; you press y, and the approval is recorded](/lock/approve.svg)
+![lock approve lists what waits, shows a card with the file, the lock and its note, who asked and the diff, says what a yes allows; you press y, and the approval is recorded](/lock/approve.svg)
 
 After each diff, `lock approve` asks one question. Press a key and then Enter:
 
