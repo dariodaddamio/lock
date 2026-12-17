@@ -8,6 +8,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'lock',
+      favicon: '/favicon.svg',
       plugins: [
         starlightThemeBlack({
           navLinks: [
