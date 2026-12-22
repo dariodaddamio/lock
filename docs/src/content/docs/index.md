@@ -4,7 +4,7 @@ description: Install lock, mark the text that must not change, and approve the e
 template: splash
 hero:
   title: lock
-  tagline: "<code>lock</code> stops coding agents from changing the parts of your repository that you marked as settled, unless you approve the exact change."
+  tagline: "<code>lock</code> refuses or undoes a coding agent's changes to the parts of your repository that you marked as settled, until you approve the exact change."
   actions:
     - text: Get started
       link: /lock/#quick-start
@@ -18,11 +18,10 @@ Some parts of a project are settled, such as the copy on a landing page, a
 released changelog entry, or the timing of an animation. A coding agent cannot
 tell which parts those are, so it improves whatever looks improvable. A rule in
 `AGENTS.md` does not stop it, because an agent can forget a rule in a long session.
-With `lock`, you mark the settled parts once, and from then on an edit to them is
-refused before it is written, unless you approved that exact edit.
-
-This page takes you from nothing installed to one locked line that your agent cannot
-change.
+With `lock`, you mark the settled parts once. An agent's edit to them is then refused
+before it is written, a shell command's change to them is put back when the command ends,
+and a commit that contains an unapproved change is refused. [Limits](/lock/limits/) lists
+the cases that these checks do not catch.
 
 ## Quick start
 
@@ -44,7 +43,10 @@ The installer downloads the latest GitHub release, compares it with the release'
 `SHA256SUMS` file, and stops without installing anything when the two do not match. It
 puts `lock` in `~/.local/bin`, or in `%LOCALAPPDATA%\Programs\lock` with PowerShell. If
 the shell installer says that the folder is not on your PATH, add the line that it
-prints to your shell profile and open a new terminal.
+prints to your shell profile. Then open a new terminal and check that `lock --version`
+works.
+
+On Windows on ARM64, use PowerShell, because the shell installer has only the x64 build.
 
 With Rust, `cargo install lock-hook` builds the version on crates.io. That version can be
 older than the latest GitHub release, so compare `lock --version` with the
@@ -52,7 +54,8 @@ older than the latest GitHub release, so compare `lock --version` with the
 
 ### 2. Add the hooks to your repository
 
-Run this in the root of the repository:
+Run this in the root of a git repository. Anywhere else, the command only says that there
+is nothing to install.
 
 ```sh
 lock install
@@ -78,13 +81,14 @@ If git ignores one of the hook files, `lock install` warns you and prints the
 ### 3. Restart the agent and trust the hooks
 
 An agent looks for `lock` on the PATH that it had when it started, so restart any agent
-that was open during the installation. Then accept its prompt:
+that was open during the installation, from a terminal where `lock --version` works. Then
+let it run the hooks:
 
 | Agent | What you do once |
 | --- | --- |
 | Claude Code | Accept the prompt to trust the folder. No hook runs before that. |
 | Codex | Trust the folder, then open `/hooks` and review the new hooks. Codex skips a hook that you have not reviewed, and asks for a new review when a later `lock install` changes it. If Codex still does not find `lock`, restart its background server with `codex app-server daemon restart`. |
-| Cursor | Reopen the project, so that it reads `.cursor/hooks.json`. |
+| Cursor | Reopen the project, and check that the hooks from `.cursor/hooks.json` appear in the **Hooks** tab under **Customize**. |
 
 ### 4. Lock something
 
@@ -114,8 +118,9 @@ WARN and FAIL. Its last line replays an edit to one of your locks in memory:
 PASS  Canary: an agent's edit to src/pricing.ts :: pricing-copy would be denied
 ```
 
-That line shows that `lock` would refuse the edit. It cannot show that your agent runs
-the hook, so also ask the agent to change the locked text and watch the edit fail.
+This sample edit shows that `lock` would refuse such an edit. It cannot show that your
+agent runs the hook, so also ask the agent to change the locked text with its edit tool.
+The setup works when that edit is refused and the text stays as it was.
 
 ## What happens next
 
@@ -125,7 +130,7 @@ you approve it in the Claude Code chat or with `lock approve` in your terminal.
 [Using lock](/lock/using/) describes both.
 
 An approval is a small JSON file in `.locks/approvals/` that allows one exact change to
-one lock. You commit it together with the change.
+one lock. You [commit it together with the change](/lock/using/#commit-the-change-with-its-approval).
 
 A teammate who clones the repository gets the agent hooks with it, but still has to
 install `lock`. Until then, the hooks in Claude Code and Cursor block the agent's tool
@@ -142,7 +147,7 @@ the call, so there the commit check or CI catches the change.
 | File types | Most code, style, markup, and config files, as [listed in Lock markers](/lock/markers/). Any other file can be locked as a whole. |
 | Requirements | git. There is no server, account, or background process. |
 | Size | One binary of 0.95 to 1.3 MB, downloaded as 460 to 600 KB (version 0.3.6) |
-| Speed | 1 to 9 ms before an edit. Before a shell command, 27 to 204 ms in a small repository and 0.5 to 3.4 seconds in one with 10,000 files and 300 locks. See [Speed and size](/lock/how-it-works/#speed-and-size). |
+| Speed | In [one CI benchmark](https://github.com/dariodaddamio/lock/actions/runs/50140426053), 1 to 9 ms before an edit. Before a shell command, 27 to 204 ms in a repository with 10 files, and 0.5 to 3.4 seconds in one with 10,000 files and 300 locks. See [Speed and size](/lock/how-it-works/#speed-and-size). |
 
 ## Next
 
