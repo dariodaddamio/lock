@@ -108,8 +108,8 @@ LOCKED src/pricing.ts :: pricing-copy changed without approval. Run `lock approv
 ```
 
 The change is already committed, so `lock approve` alone finds nothing to approve. If you
-did approve it and the check still fails, the approval may have
-[a file name that was used before](/lock/using/#how-long-an-approval-lasts).
+did approve it and the check still fails, the approval may be
+[used up](/lock/using/#how-long-an-approval-lasts).
 
 ### On a pull request
 

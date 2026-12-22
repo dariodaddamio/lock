@@ -32,7 +32,7 @@ mod trace;
 mod update;
 mod watch;
 
-use repo::{View, WHOLE_FILE, git_text, inventory, violations};
+use repo::{View, WHOLE_FILE, git_text, inventory, violations_against};
 use std::path::PathBuf;
 
 const USAGE: &str = "lock prevents coding agents from being able to change parts of your repo that must not be changed.
@@ -71,6 +71,7 @@ fn check(args: &[String]) -> Result<i32, String> {
         .iter()
         .position(|arg| arg == "--base")
         .map(|at| args.get(at + 1).cloned());
+    let reference = base_ref.clone().flatten();
     let (view, base, label) = match base_ref {
         Some(None) => return Err("--base needs a ref".into()),
         Some(Some(reference)) => {
@@ -83,7 +84,7 @@ fn check(args: &[String]) -> Result<i32, String> {
         }
         None => (View::Worktree, "HEAD".into(), "HEAD".into()),
     };
-    let problems = violations(&root, &view, &base)?;
+    let problems = violations_against(&root, &view, &base, reference.as_deref())?;
     if let Ok(paths) = repo::unsupported_markers(&root)
         && !paths.is_empty()
     {

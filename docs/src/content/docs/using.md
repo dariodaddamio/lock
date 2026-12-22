@@ -151,16 +151,17 @@ by one character is refused again.
 | Not committed yet | The change that it records, until you delete its file from `.locks/approvals/` |
 | Committed | Nothing. The new text is now the locked text, and the next change needs a new approval. |
 
-There is one case where a new approval has no effect. If locked text goes back to a
-version that an earlier approval already led to, such as from A to B, to A, and to B
-again, the new approval gets the same file name as the committed one. `lock` reads it as
-used up and keeps refusing the commit. To get past that:
+Each approval has its own id, and `lock` looks for that id in the history of the branch.
+So a used approval stays used up when somebody copies its file, when it is deleted and
+comes back, and when a commit is reverted and the revert is reverted too. If locked text
+goes from A to B, back to A, and to B again, each of the three changes needs its own
+approval, and each one can be approved and committed. Version 0.3.6 refuses the third.
 
-1. Unstage your change, delete the old file from `.locks/approvals/`, and commit only that
-   deletion.
-2. Run `lock approve` again, and stage the new approval with your change.
+An approval moves with its change through a rebase, a merge, a squash merge, or a
+cherry-pick, and it counts once on each branch that it reaches. When two people approve
+the same change on two branches, both branches can be merged.
 
-CI has its own starting point, the commit where your branch left its base branch. If that
-commit still contains the old file, CI refuses the new approval as well. In that case, get
-the deletion onto the base branch first, update your branch from it, and approve after
-that.
+Update `lock` for everybody, CI included, before you commit the first approval from a new
+version. Version 0.3.6 and older cannot read the new files. They refuse the edit or the
+commit, and they name a file that ends in `update-lock-to-read.json`. Approvals from older
+versions stay valid.

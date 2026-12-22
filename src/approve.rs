@@ -9,7 +9,9 @@
 use crate::card;
 use crate::pending::{self, Pending};
 use crate::regions::{decode, hash, regions};
-use crate::repo::{APPROVALS, View, WHOLE_FILE, git_text, lock_state, utc_time, violations};
+use crate::repo::{
+    APPROVALS, RECORD_VERSION, View, WHOLE_FILE, git_text, lock_state, utc_time, violations,
+};
 use serde_json::json;
 use std::ffi::OsStr;
 use std::fs;
@@ -21,6 +23,7 @@ use std::process::Command;
 const RULE: &str = "------------------------------------------------------------";
 /// How many changes `all` lists before it says how many more there are.
 const LISTED: usize = 15;
+const SLUG_CHARS: usize = 40;
 
 struct Candidate {
     path: String,
@@ -391,6 +394,18 @@ impl Review for Real<'_> {
     }
 }
 
+fn fresh_id() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos());
+    let seed = [
+        RandomState::new().hash_one(time),
+        RandomState::new().hash_one(std::process::id()),
+    ];
+    hash(format!("{seed:?} {time} {}", std::process::id()).as_bytes())[..32].to_string()
+}
+
 /// Writes one approval record and returns its path from the repository root.
 pub fn record(
     root: &Path,
@@ -402,26 +417,29 @@ pub fn record(
 ) -> Result<String, String> {
     let name = git_text(root, &["config", "user.name"]).unwrap_or_default();
     let email = git_text(root, &["config", "user.email"]).unwrap_or_default();
+    let approval = fresh_id();
     let record = json!({
-        "version": 1,
-        "path": path,
-        "id": id,
+        "version": RECORD_VERSION,
+        "approval": approval,
+        "lock": { "path": path, "id": id },
         "before": before,
         "after": after,
         "approvedBy": format!("{name} <{email}>"),
         "approvedAt": utc_time(),
         "reason": reason,
     });
-    let slug = if id == WHOLE_FILE {
+    let slug: String = if id == WHOLE_FILE {
         path.replace(['/', '\\'], "-")
     } else {
         id.to_string()
-    };
-    let to = after.unwrap_or("removed");
+    }
+    .chars()
+    .take(SLUG_CHARS)
+    .collect();
     let file = format!(
-        "{APPROVALS}/{slug}.{}.{}.json",
+        "{APPROVALS}/{slug}.{}.{}.update-lock-to-read.json",
         &hash(path.as_bytes())[..6],
-        &to[..to.len().min(12)]
+        &approval[..12]
     );
     fs::create_dir_all(root.join(APPROVALS)).map_err(|error| error.to_string())?;
     fs::write(root.join(&file), format!("{record:#}\n")).map_err(|error| error.to_string())?;
@@ -715,21 +733,20 @@ pub fn run(root: &Path, filters: &[String], reason: Option<&str>) -> Result<i32,
     }
     // Only records that HEAD does not have yet count, as in the hook and the commit check.
     let records = crate::repo::disk_approvals(root, None)?;
-    let mut list: Vec<Candidate> = candidates(root)?
-        .into_iter()
-        .filter(|item| {
-            filters.is_empty() || filters.iter().any(|f| *f == item.id || *f == item.path)
-        })
-        .filter(|item| {
-            !crate::repo::approved(
-                &records,
+    let mut list = Vec::new();
+    for item in candidates(root)? {
+        let wanted = filters.is_empty() || filters.iter().any(|f| *f == item.id || *f == item.path);
+        if wanted
+            && !records.allow(
                 &item.path,
                 &item.id,
                 item.before.as_deref(),
                 item.after.as_deref(),
-            )
-        })
-        .collect();
+            )?
+        {
+            list.push(item);
+        }
+    }
     list.dedup_by(|a, b| a.path == b.path && a.id == b.id && a.after == b.after);
     if list.is_empty() {
         println!(
