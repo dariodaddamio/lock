@@ -3,7 +3,8 @@
 
 use crate::paths::{eq, normalize};
 use crate::regions::{self, hash, supports_markers};
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -177,68 +178,73 @@ impl View {
             View::Index => String::new(),
             View::Commit(rev) => rev.clone(),
         };
-        if paths.is_empty() {
-            return Vec::new();
-        }
-        let mut input = String::new();
-        for path in paths {
-            input.push_str(&format!("{prefix}:{path}\n"));
-        }
-        let output = Command::new("git")
-            .args(["cat-file", "--batch"])
-            .current_dir(root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .and_then(|mut child| {
-                if let Some(mut stdin) = child.stdin.take() {
-                    use std::io::Write;
-                    // A failed write shows up as missing objects below.
-                    let _ = stdin.write_all(input.as_bytes());
-                }
-                child.wait_with_output()
-            });
-        let Ok(output) = output else {
-            return vec![None; paths.len()];
+        let names: Vec<String> = paths
+            .iter()
+            .map(|path| format!("{prefix}:{path}"))
+            .collect();
+        cat_files(root, &names)
+    }
+}
+
+fn cat_files(root: &Path, names: &[String]) -> Vec<Option<Vec<u8>>> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let input = names.join("\n") + "\n";
+    let output = Command::new("git")
+        .args(["cat-file", "--batch"])
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .and_then(|mut child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                // A failed write shows up as missing objects below.
+                let _ = stdin.write_all(input.as_bytes());
+            }
+            child.wait_with_output()
+        });
+    let Ok(output) = output else {
+        return vec![None; names.len()];
+    };
+    // Each answer is `<oid> <type> <size>\n<content>\n`, or `<name> missing\n`.
+    let bytes = output.stdout;
+    let mut at = 0;
+    let mut found = Vec::with_capacity(names.len());
+    for _ in names {
+        let Some(end) = bytes[at..].iter().position(|b| *b == b'\n') else {
+            found.push(None);
+            continue;
         };
-        // Each answer is `<oid> <type> <size>\n<content>\n`, or `<name> missing\n`.
-        let bytes = output.stdout;
-        let mut at = 0;
-        let mut found = Vec::with_capacity(paths.len());
-        for _ in paths {
-            let Some(end) = bytes[at..].iter().position(|b| *b == b'\n') else {
+        let header = String::from_utf8_lossy(&bytes[at..at + end]).into_owned();
+        at += end + 1;
+        let size = header
+            .rsplit(' ')
+            .next()
+            .and_then(|size| size.parse::<usize>().ok())
+            .filter(|_| header.split(' ').nth(1) == Some("blob"));
+        match size {
+            Some(size) if at + size <= bytes.len() => {
+                found.push(Some(bytes[at..at + size].to_vec()));
+                at += size + 1;
+            }
+            _ => {
+                // A tree or commit has content too, which is skipped.
+                if let Some(size) = header
+                    .rsplit(' ')
+                    .next()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    && !header.ends_with(" missing")
+                {
+                    at = (at + size + 1).min(bytes.len());
+                }
                 found.push(None);
-                continue;
-            };
-            let header = String::from_utf8_lossy(&bytes[at..at + end]).into_owned();
-            at += end + 1;
-            let size = header
-                .rsplit(' ')
-                .next()
-                .and_then(|size| size.parse::<usize>().ok())
-                .filter(|_| header.split(' ').nth(1) == Some("blob"));
-            match size {
-                Some(size) if at + size <= bytes.len() => {
-                    found.push(Some(bytes[at..at + size].to_vec()));
-                    at += size + 1;
-                }
-                _ => {
-                    // A tree or commit has content too, which is skipped.
-                    if let Some(size) = header
-                        .rsplit(' ')
-                        .next()
-                        .and_then(|s| s.parse::<usize>().ok())
-                        && !header.ends_with(" missing")
-                    {
-                        at = (at + size + 1).min(bytes.len());
-                    }
-                    found.push(None);
-                }
             }
         }
-        found
     }
+    found
 }
 
 /// One locked thing: a region inside a file, or a whole file. A whole file that does
@@ -364,59 +370,198 @@ pub struct Approval {
     pub id: String,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// Which approval this is, whatever its file is called. Two records with the same
+    /// key are one approval, so a copy under another name adds nothing.
+    pub key: String,
 }
+
+/// The record version that `lock approve` writes. Version 1 had no `approval` id, and
+/// its file name followed from the change, so the same change could not be approved
+/// twice. Records of version 1 stay valid, and their time tells two of them apart.
+///
+/// Lock 0.3.6 and older ignore the version, look for `path` at the top level, and stop
+/// with "<file> has no path" when it is missing. The file name is the only part of that
+/// message that a newer lock can choose, so it says to update.
+pub const RECORD_VERSION: u64 = 2;
 
 pub fn parse_approval(name: &str, bytes: &[u8]) -> Result<Approval, String> {
     let value: Value =
         serde_json::from_slice(bytes).map_err(|_| format!("{name} is not valid JSON"))?;
-    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
+    let version = match value.get("version") {
+        None => 1,
+        Some(version) => version
+            .as_u64()
+            .ok_or_else(|| format!("{name} has a version that is not a number"))?,
+    };
+    if version > RECORD_VERSION {
+        return Err(format!(
+            "{name} was written by a newer lock, which this lock cannot read. Run `lock update`, then try again"
+        ));
+    }
+    let lock = if version == 1 {
+        &value
+    } else {
+        value.get("lock").unwrap_or(&Value::Null)
+    };
+    let text = |from: &Value, key: &str| from.get(key).and_then(Value::as_str).map(str::to_string);
+    let path = text(lock, "path").ok_or_else(|| format!("{name} has no path"))?;
+    let id = text(lock, "id").ok_or_else(|| format!("{name} has no id"))?;
+    let (before, after) = (text(&value, "before"), text(&value, "after"));
+    let key = if version == 1 {
+        let at = text(&value, "approvedAt");
+        hash(json!([path, id, before, after, at]).to_string().as_bytes())
+    } else {
+        text(&value, "approval")
+            .filter(|approval| !approval.is_empty())
+            .ok_or_else(|| format!("{name} has no approval id"))?
+    };
     Ok(Approval {
-        path: text("path").ok_or_else(|| format!("{name} has no path"))?,
-        id: text("id").ok_or_else(|| format!("{name} has no id"))?,
-        before: text("before"),
-        after: text("after"),
+        path,
+        id,
+        before,
+        after,
+        key,
     })
 }
 
-fn approvals_since(root: &Path, view: &View, base: Option<&str>) -> Result<Vec<Approval>, String> {
+/// The approvals of a view that may still count, and the commit they are judged
+/// against.
+///
+/// An approval is used up once a commit holds it. So a record counts only when no
+/// commit in the history of the base ever had it. The files that the base has now are
+/// not enough: a revert deletes a used record, and a revert of that revert brings it
+/// back. Reading the history costs a git process, so it happens only when a record
+/// would let a change through.
+pub struct Records<'a> {
+    root: &'a Path,
+    found: Vec<Approval>,
+    base: Option<String>,
+    spent: OnceCell<HashSet<String>>,
+}
+
+impl Records<'_> {
+    fn spent(&self) -> Result<&HashSet<String>, String> {
+        if let Some(spent) = self.spent.get() {
+            return Ok(spent);
+        }
+        let spent = match &self.base {
+            Some(base) => committed_keys(self.root, &[base])?,
+            None => HashSet::new(),
+        };
+        Ok(self.spent.get_or_init(|| spent))
+    }
+
+    /// Whether approvals that are not used up lead from one state of a lock to another.
+    pub fn allow(
+        &self,
+        path: &str,
+        id: &str,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<bool, String> {
+        self.allow_without(&HashSet::new(), path, id, from, to)
+    }
+
+    fn allow_without(
+        &self,
+        also_spent: &HashSet<String>,
+        path: &str,
+        id: &str,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<bool, String> {
+        if from == to {
+            return Ok(true);
+        }
+        if !leads(self.found.iter(), path, id, from, to) {
+            return Ok(false);
+        }
+        let spent = self.spent()?;
+        let left = self
+            .found
+            .iter()
+            .filter(|record| !spent.contains(&record.key) && !also_spent.contains(&record.key));
+        Ok(leads(left, path, id, from, to))
+    }
+}
+
+/// The key of every approval that any commit in the history of `revs` ever had, also
+/// when a later commit deleted its file. In a shallow clone git knows only the newest
+/// commits; CI checks a full clone.
+pub fn committed_keys(root: &Path, revs: &[&str]) -> Result<HashSet<String>, String> {
+    let mut args = vec![
+        "--no-replace-objects",
+        "rev-list",
+        "--objects",
+        "--full-history",
+    ];
+    args.extend(revs);
+    args.extend(["--", APPROVALS]);
+    let listed = git(root, &args)?;
+    let blobs: Vec<String> = String::from_utf8_lossy(&listed)
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(_, path)| path.ends_with(".json"))
+        .map(|(blob, _)| blob.to_string())
+        .collect();
+    let mut keys = HashSet::new();
+    for (blob, bytes) in blobs.iter().zip(cat_files(root, &blobs)) {
+        let bytes = bytes.ok_or_else(|| {
+            format!("git could not read {blob}, an approval in the history of this repository")
+        })?;
+        keys.extend(parse_approval(blob, &bytes).ok().map(|record| record.key));
+    }
+    Ok(keys)
+}
+
+fn approval_names(root: &Path, commit: &str) -> Result<HashSet<String>, String> {
+    git(
+        root,
+        &[
+            "ls-tree",
+            "-z",
+            "-r",
+            "--name-only",
+            commit,
+            "--",
+            APPROVALS,
+        ],
+    )
+    .map(|bytes| nul_paths(&bytes).into_iter().collect())
+}
+
+fn approvals_since<'a>(root: &'a Path, view: &View, base: &str) -> Result<Records<'a>, String> {
     // A record that the base already has was used by an earlier commit, so it cannot
     // approve anything again. An error here must not let old records count.
-    let base_paths = match base {
-        Some(base) => Some(
-            git(
-                root,
-                &["ls-tree", "-z", "-r", "--name-only", base, "--", APPROVALS],
-            )
-            .map(|bytes| nul_paths(&bytes).into_iter().collect::<HashSet<_>>())?,
-        ),
-        None => None,
-    };
+    let base_paths = approval_names(root, base)?;
     let paths: Vec<String> = view
         .files(root, APPROVALS)?
         .into_iter()
-        .filter(|path| path.ends_with(".json"))
-        .filter(|path| {
-            base_paths
-                .as_ref()
-                .is_none_or(|paths| !paths.contains(path))
-        })
+        .filter(|path| path.ends_with(".json") && !base_paths.contains(path))
         .collect();
-    paths
+    let found = paths
         .iter()
         .zip(view.read_all(root, &paths))
         .filter_map(|(path, bytes)| bytes.map(|bytes| (path, bytes)))
         .map(|(path, bytes)| parse_approval(path, &bytes))
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok(Records {
+        root,
+        found,
+        base: Some(base.to_string()),
+        spent: OnceCell::new(),
+    })
 }
 
 /// Uncommitted approvals, optionally limited to records for one path. Record files are
 /// read before consulting git so edits with no matching records do not start git.
-pub fn disk_approvals(root: &Path, filter: Option<&str>) -> Result<Vec<Approval>, String> {
-    let Ok(dir) = fs::read_dir(root.join(APPROVALS)) else {
-        return Ok(Vec::new());
-    };
+pub fn disk_approvals<'a>(root: &'a Path, filter: Option<&str>) -> Result<Records<'a>, String> {
     let mut found = Vec::new();
-    for item in dir.flatten() {
+    for item in fs::read_dir(root.join(APPROVALS))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let name = item.file_name().to_string_lossy().into_owned();
         if !name.ends_with(".json") {
             continue;
@@ -427,64 +572,104 @@ pub fn disk_approvals(root: &Path, filter: Option<&str>) -> Result<Vec<Approval>
             found.push((format!("{APPROVALS}/{name}"), record));
         }
     }
-    if found.is_empty() {
-        return Ok(Vec::new());
-    }
-    let tracked = if git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok() {
-        git(
-            root,
-            &[
-                "ls-tree",
-                "-z",
-                "-r",
-                "--name-only",
-                "HEAD",
-                "--",
-                APPROVALS,
-            ],
-        )
-        .map(|bytes| nul_paths(&bytes).into_iter().collect::<HashSet<_>>())?
-    } else {
-        HashSet::new()
+    let base = (!found.is_empty()
+        && git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok())
+    .then(|| "HEAD".to_string());
+    let tracked = match &base {
+        Some(head) => approval_names(root, head)?,
+        None => HashSet::new(),
     };
-    Ok(found
-        .into_iter()
-        .filter(|(name, _)| !tracked.contains(name))
-        .map(|(_, record)| record)
-        .collect())
+    Ok(Records {
+        root,
+        found: found
+            .into_iter()
+            .filter(|(name, _)| !tracked.contains(name))
+            .map(|(_, record)| record)
+            .collect(),
+        base,
+        spent: OnceCell::new(),
+    })
 }
 
-/// Whether approvals lead from one state of a lock to another. Several approved
+/// Whether records lead from one state of a lock to another. Several approved
 /// steps in a row count, so a region approved twice since the last commit passes.
-pub fn approved(
-    records: &[Approval],
+fn leads<'a>(
+    records: impl Iterator<Item = &'a Approval>,
     path: &str,
     id: &str,
     from: Option<&str>,
     to: Option<&str>,
 ) -> bool {
-    if from == to {
-        return true;
-    }
-    let mut seen: HashSet<Option<String>> = HashSet::new();
-    let mut queue = VecDeque::from([from.map(str::to_string)]);
+    let records: Vec<&Approval> = records.filter(|r| r.path == path && r.id == id).collect();
+    let mut seen: HashSet<Option<&str>> = HashSet::new();
+    let mut queue = VecDeque::from([from]);
     while let Some(state) = queue.pop_front() {
-        if !seen.insert(state.clone()) {
+        if !seen.insert(state) {
             continue;
         }
-        for record in records
-            .iter()
-            .filter(|r| r.path == path && r.id == id && r.before == state)
-        {
+        for record in records.iter().filter(|r| r.before.as_deref() == state) {
             if record.after.as_deref() == to {
                 return true;
             }
             if record.after.is_some() {
-                queue.push_back(record.after.clone());
+                queue.push_back(record.after.as_deref());
             }
         }
     }
     false
+}
+
+fn state_at(root: &Path, commit: &str, path: &str, id: &str) -> Option<String> {
+    let view = View::Commit(commit.to_string());
+    if id == WHOLE_FILE {
+        let listed = parse_file_locks(view.read(root, FILE_LOCKS).as_deref()).ok()?;
+        if !listed.iter().any(|locked| eq(locked, path)) {
+            return None;
+        }
+    }
+    lock_state(path, id, &view.read(root, path)?)
+}
+
+fn returned_without_approval(
+    root: &Path,
+    records: &Records,
+    (base, rev): (&str, &str),
+    (path, id): (&str, &str),
+    to: Option<&str>,
+) -> Result<bool, String> {
+    let range = format!("{base}..{rev}");
+    let mut args = vec![
+        "--literal-pathspecs",
+        "log",
+        "--full-history",
+        "--format=%H %P",
+        &range,
+        "--",
+        path,
+    ];
+    if id == WHOLE_FILE {
+        args.push(FILE_LOCKS);
+    }
+    for line in git_text(root, &args)?.lines() {
+        let mut commits = line.split_whitespace();
+        let Some(commit) = commits.next() else {
+            continue;
+        };
+        let state = state_at(root, commit, path, id);
+        if state.as_deref() == to
+            || !commits.any(|parent| state_at(root, parent, path, id).as_deref() == to)
+        {
+            continue;
+        }
+        let there = approvals_since(root, &View::Commit(commit.to_string()), base)?;
+        if to.is_none() || there.allow(path, id, to, state.as_deref())? {
+            let used = committed_keys(root, &[commit])?;
+            if !records.allow_without(&used, path, id, state.as_deref(), to)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 #[derive(Debug)]
@@ -496,6 +681,26 @@ pub struct Violation {
 /// Locks that existed at the baseline and changed or disappeared without approval.
 /// A new lock needs no approval, because adding one only adds protection.
 pub fn violations(root: &Path, target: &View, base: &str) -> Result<Vec<Violation>, String> {
+    violations_against(root, target, base, None)
+}
+
+/// Like `violations`, for a branch that will be merged into `reference`. `base` is where
+/// the two split. An approval that `reference` already used does not count, unless
+/// `reference` still has the approved text: after a squash merge, the old branch would
+/// otherwise bring back a change that was undone since.
+///
+/// A branch can also leave a text again that it had approved. When a person approved
+/// leaving it, the first approval is used up although the base never had it, and coming
+/// back needs an approval that is newer than the commit that left. A commit that left
+/// without an approval uses nothing up, so putting the approved text back repairs it.
+/// Adding a removed lock again is the exception: it needs no approval, and it always
+/// uses up the approval that removed the lock.
+pub fn violations_against(
+    root: &Path,
+    target: &View,
+    base: &str,
+    reference: Option<&str>,
+) -> Result<Vec<Violation>, String> {
     if git(
         root,
         &[
@@ -532,21 +737,36 @@ pub fn violations(root: &Path, target: &View, base: &str) -> Result<Vec<Violatio
     let baseline = locks_in(root, &base_view, &changed, &base_whole)?;
     let target_whole = parse_file_locks(target.read(root, FILE_LOCKS).as_deref())?;
     let current = locks_in(root, target, &changed, &target_whole)?;
-    let records = approvals_since(root, target, Some(base))?;
     let mut problems = Vec::new();
+    let mut records = None;
+    let mut merged_keys = None;
     for (key, before) in baseline {
         let after = current.get(&key).cloned();
         let after_hash = after.as_ref().and_then(|entry| entry.hash.clone());
         if after.is_some() && after_hash == before.hash {
             continue;
         }
-        if !approved(
-            &records,
-            &before.path,
-            &before.id,
-            before.hash.as_deref(),
-            after_hash.as_deref(),
-        ) {
+        let records = match &records {
+            Some(records) => records,
+            None => records.insert(approvals_since(root, target, base)?),
+        };
+        let (path, id) = (before.path.as_str(), before.id.as_str());
+        let (from, to) = (before.hash.as_deref(), after_hash.as_deref());
+        let mut approved = records.allow(path, id, from, to)?;
+        if approved
+            && let Some(reference) = reference
+            && state_at(root, reference, path, id).as_deref() != to
+        {
+            let used = match &merged_keys {
+                Some(used) => used,
+                None => merged_keys.insert(committed_keys(root, &[reference])?),
+            };
+            approved = records.allow_without(used, path, id, from, to)?;
+        }
+        if approved && let View::Commit(rev) = target {
+            approved = !returned_without_approval(root, records, (base, rev), (path, id), to)?;
+        }
+        if !approved {
             problems.push(Violation { before, after });
         }
     }

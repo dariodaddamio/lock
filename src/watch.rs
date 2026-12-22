@@ -25,7 +25,7 @@ use crate::install::ensure_git_hook;
 use crate::pending;
 use crate::regions::{decode, hash, regions, splice, supports_markers};
 use crate::repo::{
-    FILE_LOCKS, View, WHOLE_FILE, approved, disk_approvals, epoch_seconds, git, git_dir, git_text,
+    FILE_LOCKS, Records, View, WHOLE_FILE, disk_approvals, epoch_seconds, git, git_dir, git_text,
     lock_state, parse_file_locks, unsupported_among, violations,
 };
 use serde_json::{Map, Value, json};
@@ -996,7 +996,7 @@ fn count(bytes: Option<&[u8]>, needle: &str) -> usize {
 /// the state it has in HEAD after a clean move of HEAD, such as a checkout or a pull.
 struct Judge<'a> {
     root: &'a Path,
-    records: Vec<crate::repo::Approval>,
+    records: Records<'a>,
     head_ok: Option<bool>,
     old_head: Option<String>,
     head_files: HashMap<String, Option<Vec<u8>>>,
@@ -1030,7 +1030,7 @@ impl Judge<'_> {
     }
 
     fn allows(&mut self, path: &str, id: &str, from: Option<&str>, to: Option<&str>) -> bool {
-        if from == to || approved(&self.records, path, id, from, to) {
+        if self.records.allow(path, id, from, to).unwrap_or(false) {
             return true;
         }
         to.is_some() && self.head_state(path, id).as_deref() == to && self.head_moved_cleanly()

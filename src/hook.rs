@@ -9,8 +9,8 @@ use crate::ask::{self, Ask};
 use crate::paths::{eq, relative, under};
 use crate::regions::{hash, regions, supports_markers};
 use crate::repo::{
-    APPROVALS, FILE_LOCKS, WHOLE_FILE, approved, disk_approvals, enclosing_roots, find_root,
-    git_dir, parse_file_locks,
+    APPROVALS, FILE_LOCKS, WHOLE_FILE, disk_approvals, enclosing_roots, find_root, git_dir,
+    parse_file_locks,
 };
 use crate::{guard, patch, pending, shell, watch};
 use serde_json::{Value, json};
@@ -1306,7 +1306,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
     if whole_file {
         let from = before.map(|text| hash(text.as_bytes()));
         let to = after.map(|text| hash(text.as_bytes()));
-        if from != to && !approved(&records, path, WHOLE_FILE, from.as_deref(), to.as_deref()) {
+        if from != to && !records.allow(path, WHOLE_FILE, from.as_deref(), to.as_deref())? {
             pending::save(
                 root,
                 path,
@@ -1346,13 +1346,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
             let next = new.iter().find(|candidate| candidate.id == region.id);
             let to = next.map(|candidate| candidate.hash.clone());
             if to.as_deref() == Some(region.hash.as_str())
-                || approved(
-                    &records,
-                    path,
-                    &region.id,
-                    Some(&region.hash),
-                    to.as_deref(),
-                )
+                || records.allow(path, &region.id, Some(&region.hash), to.as_deref())?
             {
                 continue;
             }

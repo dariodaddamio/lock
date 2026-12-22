@@ -669,6 +669,158 @@ hooked "sh disarm.sh"
 check "a hook change that no commit has is undone" '! grep -q "exit 0" "$HOOKED/clone/.githooks/pre-commit" && ! grep -q "exit 0" "$HOOKED/clone/.githooks/post-merge" && [ ! -e "$HOOKED/clone/.githooks/post-checkout" ] && case "$out" in *post-checkout*) true;; *) false;; esac'
 rm -rf "$HOOKED"
 
+ONCE="$(mktemp -d)"
+ONCE_N=0
+fresh() {
+  ONCE_N=$((ONCE_N+1)); mkdir -p "$ONCE/$ONCE_N/.locks/approvals"; cd "$ONCE/$ONCE_N" || exit 1
+  git init -q -b main; git config user.name tester; git config user.email t@example.com
+  git config core.autocrlf false; git config commit.gpgsign false
+  region A; printf 'say A;\n' > data.json; list data.json
+  git add -A; git commit -qm start
+  OROOT="$(pwd -W 2>/dev/null || pwd)"
+}
+region() { printf 'top\n/* LOCKED: tag START */\nsay %s;\n/* LOCKED: tag END */\n' "$1" > app.ts; }
+region_sum() { printf '/* LOCKED: tag START */\nsay %s;\n/* LOCKED: tag END */' "$1" | sha | cut -c1-64; }
+file_sum() { printf 'say %s;\n' "$1" | sha | cut -c1-64; }
+list() { if [ -n "$1" ]; then printf '{ "files": ["%s"] }\n' "$1"; else printf '{ "files": [] }\n'; fi > .locks/files.json; }
+APPROVAL_N=0
+approval() {
+  APPROVAL_N=$((APPROVAL_N+1)); mkdir -p .locks/approvals
+  to="\"$4\""; [ -n "$4" ] || to=null
+  printf '{"version":2,"approval":"test-%s","lock":{"path":"%s","id":"%s"},"before":"%s","after":%s}\n' \
+    "$APPROVAL_N" "$1" "$2" "$3" "$to" > ".locks/approvals/$2.$APPROVAL_N.json"
+}
+approve_tag() { approval app.ts tag "$(region_sum "$1")" "$(region_sum "$2")"; }
+staged() { git add -A; "$LOCK" check --staged >/dev/null 2>&1; }
+save() { git add -A; git commit -qm "${1:-change}" --no-verify --allow-empty; }
+ci() { "$LOCK" check --base "$1" >/dev/null 2>&1; }
+step() { region "$2"; approve_tag "$1" "$2"; staged && save "$1 to $2"; }
+chat_hook() { printf '{"cwd":"%s","session_id":"once","permission_mode":"default","hook_event_name":"%s","tool_use_id":"%s","tool_name":"Edit","tool_input":{"file_path":"%s/%s","old_string":"say %s;","new_string":"say %s;"}}' "$OROOT" "$1" "$5" "$OROOT" "$2" "$3" "$4" | "$LOCK" hook claude; }
+chat() {
+  chat_hook PreToolUse "$@" >/dev/null; out="$(chat_hook PreToolUse "$@")"
+  case "$out" in *'"ask"'*) ;; *) return 1;; esac
+  edit "s/say $2;/say $3;/" "$1"
+  out="$(chat_hook PostToolUse "$@")"
+  case "$out" in *approved*) true;; *) false;; esac
+}
+
+for kind in region file; do
+  fresh; turn=0; result=ok
+  if [ $kind = region ]; then target=app.ts; else target=data.json; fi
+  from=A
+  for text in B A B A B; do
+    turn=$((turn+1))
+    edit "s/say $from;/say $text;/" $target
+    if staged; then result="turn $turn passed without an approval"; break; fi
+    git reset -q; git checkout -q -- $target
+    chat $target $from $text "$kind$turn" || { result="turn $turn was not asked: $out"; break; }
+    staged || { result="turn $turn is refused after its approval"; break; }
+    save; ci HEAD~1 || { result="turn $turn fails in CI"; break; }
+    from=$text
+  done
+  [ "$result" = ok ] && { ci HEAD~5 || result="the five turns fail in CI as one push"; }
+  out="$result"
+  check "once: a locked $kind returns to an approved text with a new approval" '[ "$result" = ok ]'
+done
+
+fresh; result=ok
+for turn in 1 2; do
+  list ""; staged && result="removal $turn passed without an approval"
+  approval data.json file "$(file_sum A)" ""
+  staged || result="removal $turn is refused after its approval"
+  save; ci HEAD~1 || result="removal $turn fails in CI"
+  list data.json; staged || result="adding the lock again is refused"; save
+done
+out="$result"
+check "once: a whole-file lock is removed twice with two approvals" '[ "$result" = ok ]'
+fresh; git checkout -qb topic; list ""; approval data.json file "$(file_sum A)" ""; save
+check "once: a branch removes a whole-file lock" 'ci main'
+list data.json; save; list ""; save
+check "once: removing it again on the same branch needs a new approval" '! ci main'
+approval data.json file "$(file_sum A)" ""; save
+check "once: with the new approval the lock can go" 'ci main'
+
+fresh; step A B; step B A; region B
+check "once: a used record does not count again" '! staged && save && ! ci HEAD~1'
+
+fresh; step A B; step B A; region B
+for record in .locks/approvals/*.json; do cp "$record" "${record%.json}.copy.json"; done
+check "once: a copied record does not count" '! staged && save && ! ci HEAD~1'
+
+fresh; step A B; step B A
+cp -R .locks/approvals "$ONCE/kept"; rm -r .locks/approvals; save "clean up"
+cp -R "$ONCE/kept" .locks/approvals; region B
+check "once: a deleted record that comes back does not count" '! staged && save && ! ci HEAD~1'
+
+fresh; step A B
+git revert --no-commit HEAD
+check "once: a revert of approved text needs an approval" '[ -z "$(ls .locks/approvals 2>/dev/null)" ] && ! staged'
+approve_tag B A; staged && save revert
+git revert --no-commit HEAD
+check "once: a revert of the revert needs a new approval" '! staged && save && ! ci HEAD~1'
+git reset -q --soft HEAD~1; approve_tag A B
+check "once: the new approval lets the second revert through" 'staged && save && ci HEAD~1'
+
+fresh; git checkout -qb topic; step A B; git checkout -q main
+git cherry-pick topic >/dev/null 2>&1
+check "once: a record from another branch comes with its change" 'ci HEAD~1'
+step B A; git checkout topic -- .
+check "once: a record from another branch does not count after main used it" '! staged && save && ! ci HEAD~1'
+
+fresh
+for branch in one two; do git checkout -qb $branch main; step A B; done
+git checkout -q main; result=ok
+for branch in one two; do git merge -q --no-ff --no-edit $branch >/dev/null 2>&1 && ci HEAD~1 || result="$branch does not merge"; done
+out="$result"
+check "once: two branches approve the same change and merge" '[ "$result" = ok ] && [ "$(ls .locks/approvals | wc -l | tr -d " ")" = 2 ]'
+step B A; region B
+check "once: the second branch's record is used up too" '! staged && save && ! ci HEAD~1'
+
+fresh; git checkout -qb topic; step A B; git checkout -q main; echo x > other.ts; save
+git checkout -q topic; git rebase -q main >/dev/null 2>&1
+check "once: a rebase keeps an open approval" 'ci main'
+git checkout -q main; git merge -q --squash topic >/dev/null 2>&1
+check "once: a squash merge carries the approval" 'staged && save && ci HEAD~1'
+git checkout -q topic; echo y > later.ts; save
+check "once: the old branch may go on after its squash merge" 'ci main'
+git checkout -q main; step B A
+git checkout -q topic
+check "once: the old branch cannot bring the text back after main left it" '! ci main'
+git checkout -qb again main; git checkout topic -- .; save
+check "once: nor can its commits on top of main" '! ci main'
+git checkout -q main; git merge -q --no-ff --no-edit topic >/dev/null 2>&1
+check "once: nor can a merge of it" 'grep -q "say B;" app.ts && ! ci HEAD~1'
+
+fresh; git checkout -qb topic; step A B; step B A; region B; save
+check "once: returning on one branch needs the newer approval" '! ci main'
+approve_tag A B; save
+check "once: with the newer approval it passes" 'ci main'
+fresh; git checkout -qb topic; step A B; region C; save
+check "once: an unapproved commit on a branch is refused" '! ci main'
+region B; save
+check "once: undoing an unapproved commit keeps the approval before it" 'ci main'
+
+old_approval() {
+  mkdir -p .locks/approvals
+  printf '{\n  "version": 1,\n  "path": "app.ts",\n  "id": "tag",\n  "before": "%s",\n  "after": "%s",\n  "approvedBy": "tester <t@example.com>",\n  "approvedAt": "%s",\n  "reason": ""\n}\n' "$(region_sum "$2")" "$(region_sum "$3")" "$4" > ".locks/approvals/$1.json"
+}
+fresh; git checkout -qb topic; region B; old_approval tag.b A B 2026-12-01T10:00:00Z
+check "once: a record of an older lock stays valid" 'staged && save && ci main'
+region A; old_approval tag.a B A 2026-12-01T11:00:00Z; save
+region B; old_approval tag.copy A B 2026-12-01T10:00:00Z
+check "once: a copy of an old record does not count" '! staged'
+old_approval tag.new A B 2026-12-01T12:00:00Z
+check "once: a second record of an older lock counts" 'staged'
+
+fresh; chat app.ts A B form
+check "once: an older lock finds no path in a new record, and its name says to update" 'ls .locks/approvals | grep -q "^tag\..*\.update-lock-to-read\.json$" && ! grep -q "^  \"path\"" .locks/approvals/*.json && grep -q "\"version\": 2" .locks/approvals/*.json'
+printf '{"version":3,"path":"app.ts","id":"tag"}\n' > .locks/approvals/newer.json; git add -A
+out="$("$LOCK" check --staged 2>&1)"
+check "once: a record from a newer lock is refused with the way out" '! staged && case "$out" in *newer.json*"lock update"*) true;; *) false;; esac'
+printf '{"version":2,"lock":{"path":"app.ts","id":"tag"}}\n' > .locks/approvals/newer.json
+check "once: a record without its approval id is refused" '! staged'
+cd "$WORK" || exit 1; rm -rf "$ONCE"
+
 # On a failure, show the agent settings, which several checks depend on.
 [ "$fail" -eq 0 ] || { echo "--- .claude/settings.json"; cat .claude/settings.json; }
 echo "passed $pass, failed $fail"

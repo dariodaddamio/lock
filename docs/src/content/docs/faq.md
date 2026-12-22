@@ -49,9 +49,11 @@ Check these in order:
   `.locks/approvals/` is untracked, stage it by name with `git add` and commit again.
 - The text may have changed after you approved it. An approval covers one exact change, so
   run `lock approve` again, and stage the file together with the new approval.
-- The approval may have a file name that was used before. If the locked text now matches a version that an earlier approval already led to, `lock`
-  counts the new approval as used up.
-  [How long an approval lasts](/lock/using/#how-long-an-approval-lasts) says what to do.
+- The approval may be used up. An approval that an earlier commit contains does not count
+  again, also when the text returns to a version that you approved before. Run
+  `lock approve` again for the new change.
+- `lock` may be too old to read the approval. If the message names a file that ends in
+  `update-lock-to-read.json`, run `lock update`.
 
 ### What happens when locked text is moved or renamed?
 

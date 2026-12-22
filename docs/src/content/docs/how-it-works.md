@@ -186,5 +186,5 @@ the time of each step to stderr.
 | Installed binary | 0.95 to 1.3 MB in version 0.3.6, depending on your system |
 | What the installer downloads | 460 to 600 KB in version 0.3.6, depending on your system |
 | Direct dependencies | Three Rust crates: `fs2`, `serde_json`, and `sha2` |
-| An approval file | About 350 bytes |
+| An approval file | About 450 bytes |
 | Copies while an agent command runs | One of each locked file that differs from HEAD, in `.git/lock/`, removed when the command ends, or at the end of the turn for a background command |
