@@ -1,6 +1,13 @@
 //! `lock install`: registers the agent hook with Claude Code, Codex, and Cursor, before
 //! and after each tool call and at the end of each turn. It adds the staged check to
 //! the git pre-commit hook. Running it again changes nothing.
+//!
+//! Cursor runs its hooks in PowerShell on Windows and in a POSIX shell elsewhere, and one
+//! file serves both. The command for the checks before a call ends in a part that only a
+//! POSIX shell runs: it answers with the place to get lock when lock is missing. To
+//! PowerShell that part is a comment, from `<#` to `#>`, and its own error for a missing
+//! command prints the whole line, link included. A POSIX shell runs the words between the
+//! backticks as a command, which is only a comment and gives nothing.
 
 use crate::repo::git_text;
 use serde_json::{Map, Value, json};
@@ -133,6 +140,17 @@ fn agent(root: &Path, host: &str) -> Result<String, String> {
     agent_hooks(root, file, events, host)
 }
 
+fn cursor_command() -> String {
+    let deny = json!({
+        "permission": "deny",
+        "user_message": format!("lock is not installed, so this call is blocked. Install it: {HOME}"),
+        "agent_message": format!("lock is not installed, so this call is blocked. Ask the user to install it: {HOME}"),
+    });
+    format!(
+        "lock hook cursor `# <#` || {{ command -v lock >/dev/null 2>&1 && exit 2; echo '{deny}'; }} #>"
+    )
+}
+
 fn cursor(root: &Path) -> Result<String, String> {
     let path = root.join(".cursor/hooks.json");
     let mut config = read_json(&path)?;
@@ -154,10 +172,11 @@ fn cursor(root: &Path) -> Result<String, String> {
             .or_insert(json!([]))
             .as_array_mut()
             .ok_or_else(|| format!("{event} must be a list"))?;
-        let mut entry = json!({ "command": "lock hook cursor" });
-        if fail_closed {
-            entry["failClosed"] = json!(true);
-        }
+        let entry = if fail_closed {
+            json!({ "command": cursor_command(), "failClosed": true })
+        } else {
+            json!({ "command": "lock hook cursor" })
+        };
         // An entry from an older lock, such as one limited to some tools, is replaced.
         match list.iter_mut().find(|existing| mentions_lock(existing)) {
             Some(existing) if *existing == entry => {}
