@@ -7,7 +7,7 @@
 
 use crate::ask::{self, Ask};
 use crate::paths::{eq, relative, under};
-use crate::regions::{hash, regions, supports_markers};
+use crate::regions::{hash, regions, supports_markers, text_left};
 use crate::repo::{
     APPROVALS, FILE_LOCKS, WHOLE_FILE, disk_approvals, enclosing_roots, find_root, git_dir,
     parse_file_locks,
@@ -1313,6 +1313,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
                 WHOLE_FILE,
                 (from.clone(), before.unwrap_or_default()),
                 (to.clone(), after.unwrap_or_default()),
+                None,
                 crate::card::requester(),
             );
             blocked.push(Ask {
@@ -1322,6 +1323,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
                 after: to,
                 before_text: before.unwrap_or_default().to_string(),
                 after_text: after.map(str::to_string),
+                stays: None,
                 lines: None,
                 note: String::new(),
             });
@@ -1350,6 +1352,10 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
             {
                 continue;
             }
+            let stays = match (next, after) {
+                (None, Some(after)) => text_left(&region.text, before.unwrap_or_default(), after),
+                _ => None,
+            };
             pending::save(
                 root,
                 path,
@@ -1360,6 +1366,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
                     next.map(|candidate| candidate.text.as_str())
                         .unwrap_or_default(),
                 ),
+                stays.as_deref(),
                 crate::card::requester(),
             );
             blocked.push(Ask {
@@ -1369,6 +1376,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
                 after: to,
                 before_text: region.text,
                 after_text: next.map(|candidate| candidate.text.clone()),
+                stays,
                 lines: Some(region.lines),
                 note: region.note,
             });

@@ -662,6 +662,15 @@ fn state_at(root: &Path, commit: &str, path: &str, id: &str) -> Option<String> {
     lock_state(path, id, &view.read(root, path)?)
 }
 
+fn stays(root: &Path, base: &View, target: &View, lock: &Entry) -> Option<String> {
+    let text = |view: &View| Some(regions::decode(&view.read(root, &lock.path)?).0);
+    let now = text(target)?;
+    if lock.id == WHOLE_FILE {
+        return Some(now);
+    }
+    regions::text_left(&lock.text, &text(base)?, &now)
+}
+
 fn returned_without_approval(
     root: &Path,
     records: &Records,
@@ -708,6 +717,8 @@ fn returned_without_approval(
 pub struct Violation {
     pub before: Entry,
     pub after: Option<Entry>,
+    /// What the file still holds when only the lock is gone; see `card::Change`.
+    pub stays: Option<String>,
 }
 
 /// Locks that existed at the baseline and changed or disappeared without approval.
@@ -819,7 +830,15 @@ fn compare(
             approved = !returned_without_approval(root, records, (base, rev), (path, id), to)?;
         }
         if !approved {
-            problems.push(Violation { before, after });
+            let stays = match &after {
+                Some(_) => None,
+                None => stays(root, &base_view, target, &before),
+            };
+            problems.push(Violation {
+                before,
+                after,
+                stays,
+            });
         }
     }
     Ok(problems)

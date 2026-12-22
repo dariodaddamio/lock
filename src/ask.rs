@@ -23,6 +23,8 @@ pub struct Ask {
     pub before_text: String,
     /// `None` when the change removes the locked text.
     pub after_text: Option<String>,
+    /// What the file still holds when only the lock goes; see `card::Change`.
+    pub stays: Option<String>,
     pub lines: Option<(usize, usize)>,
     pub note: String,
 }
@@ -35,6 +37,7 @@ impl Ask {
             id: &self.id,
             before: &self.before_text,
             after: self.after_text.as_deref(),
+            stays: self.stays.as_deref(),
             lines: self.lines,
             note: Some(&self.note),
             asked_by,

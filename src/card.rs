@@ -14,6 +14,9 @@ pub struct Change<'a> {
     pub id: &'a str,
     pub before: &'a str,
     pub after: Option<&'a str>,
+    /// What the file still holds without the lock, when `after` is `None` and the change
+    /// takes only the lock away: the whole file, or the text of the region.
+    pub stays: Option<&'a str>,
     /// The lines of the region in the file, counted from 1.
     pub lines: Option<(usize, usize)>,
     /// The note on the lock's START marker.
@@ -111,22 +114,30 @@ fn plural(count: usize, word: &str) -> String {
     }
 }
 
+fn counts(before: &str, after: &str) -> Option<String> {
+    let (removed, added) = changed_lines(before, Some(after));
+    match (removed.len(), added.len()) {
+        (0, 0) => None,
+        (r, a) if r == a => Some(format!("{} changed", plural(r, "line"))),
+        (0, a) => Some(format!("{} added", plural(a, "line"))),
+        (r, 0) => Some(format!("{} removed", plural(r, "line"))),
+        (r, a) => Some(format!("{} removed, {a} added", plural(r, "line"))),
+    }
+}
+
 /// "1 line changed", "2 lines added", "3 lines removed, 1 added".
 pub fn summary(change: &Change) -> String {
-    if change.after.is_none() {
-        return if change.id == WHOLE_FILE {
-            "deletes the file".into()
-        } else {
-            "removes the lock and the text inside it".into()
-        };
-    }
-    let (removed, added) = changed_lines(change.before, change.after);
-    match (removed.len(), added.len()) {
-        (0, 0) => "only line endings change".into(),
-        (r, a) if r == a => format!("{} changed", plural(r, "line")),
-        (0, a) => format!("{} added", plural(a, "line")),
-        (r, 0) => format!("{} removed", plural(r, "line")),
-        (r, a) => format!("{} removed, {a} added", plural(r, "line")),
+    match (change.after, change.stays, change.id == WHOLE_FILE) {
+        (Some(after), _, _) => {
+            counts(change.before, after).unwrap_or_else(|| "only line endings change".into())
+        }
+        (None, Some(stays), true) => match counts(change.before, stays) {
+            Some(counts) => format!("removes the lock and changes the file ({counts})"),
+            None => "removes the lock; the file stays".into(),
+        },
+        (None, None, true) => "deletes the file".into(),
+        (None, Some(_), false) => "removes the lock; the text inside it stays".into(),
+        (None, None, false) => "removes the lock and the text inside it".into(),
     }
 }
 
@@ -135,11 +146,13 @@ pub fn effect(change: &Change) -> &'static str {
     if change.id == SETTINGS {
         return "your version of this file is written back. Agents still cannot change its hook settings.";
     }
-    match (change.id == WHOLE_FILE, change.after.is_some()) {
-        (false, true) => "this exact new text is allowed once. The lock stays on.",
-        (false, false) => "the lock and the text inside it are removed.",
-        (true, true) => "this exact new content is allowed once. The file stays locked.",
-        (true, false) => "the file is deleted.",
+    match (change.id == WHOLE_FILE, change.after, change.stays) {
+        (false, Some(_), _) => "this exact new text is allowed once. The lock stays on.",
+        (true, Some(_), _) => "this exact new content is allowed once. The file stays locked.",
+        (false, None, Some(_)) => "the lock is removed, and agents can change the text.",
+        (true, None, Some(_)) => "the lock is removed, and agents can change the file.",
+        (false, None, None) => "the lock and the text inside it are removed.",
+        (true, None, None) => "the file is deleted.",
     }
 }
 
@@ -169,7 +182,10 @@ pub fn field(label: &str, value: &str) -> String {
 
 /// The diff lines of a card, at most `limit`, each indented under the fields.
 pub fn diff_lines(change: &Change, limit: usize) -> String {
-    let (removed, added) = changed_lines(change.before, change.after);
+    let after = change
+        .after
+        .or(change.stays.filter(|_| change.id == WHOLE_FILE));
+    let (removed, added) = changed_lines(change.before, after);
     let lines: Vec<String> = removed
         .iter()
         .map(|line| format!("- {line}"))
@@ -197,7 +213,7 @@ pub fn fields(change: &Change, limit: usize) -> String {
         text.push_str(&field("Note", note));
     }
     text.push_str(&field("Change", &summary(change)));
-    if change.after.is_some() {
+    if change.after.is_some() || (change.id == WHOLE_FILE && change.stays.is_some()) {
         text.push_str(&diff_lines(change, limit));
     }
     if let Some(asked_by) = change.asked_by {
