@@ -375,6 +375,15 @@ pub struct Approval {
     pub key: String,
 }
 
+impl Approval {
+    /// The approval together with the change that it allows. A record whose text was
+    /// edited keeps its key, and this tells it from the one a person gave.
+    pub fn print(&self) -> String {
+        let all = json!([self.key, self.path, self.id, self.before, self.after]);
+        hash(all.to_string().as_bytes())
+    }
+}
+
 /// The record version that `lock approve` writes. Version 1 had no `approval` id, and
 /// its file name followed from the change, so the same change could not be approved
 /// twice. Records of version 1 stay valid, and their time tells two of them apart.
@@ -485,15 +494,18 @@ impl Records<'_> {
     }
 }
 
-/// The key of every approval that any commit in the history of `revs` ever had, also
-/// when a later commit deleted its file. In a shallow clone git knows only the newest
-/// commits; CI checks a full clone.
-pub fn committed_keys(root: &Path, revs: &[&str]) -> Result<HashSet<String>, String> {
+fn committed_keys(root: &Path, revs: &[&str]) -> Result<HashSet<String>, String> {
     let records = committed_approvals(root, revs)?;
     Ok(records.into_iter().map(|record| record.key).collect())
 }
 
-fn committed_approvals(root: &Path, revs: &[&str]) -> Result<Vec<Approval>, String> {
+/// Every approval that any commit in the history of `revs` ever had, also when a later
+/// commit deleted its file. In a shallow clone git knows only the newest commits; CI
+/// checks a full clone.
+pub fn committed_approvals(root: &Path, revs: &[&str]) -> Result<Vec<Approval>, String> {
+    if revs.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut args = vec![
         "--no-replace-objects",
         "rev-list",
@@ -520,12 +532,12 @@ fn committed_approvals(root: &Path, revs: &[&str]) -> Result<Vec<Approval>, Stri
 }
 
 /// The files with approvals that differ between a commit and `to`, a commit or the
-/// index, each with its key, or `None` when lock cannot read it as an approval.
+/// index, or `None` for a file that lock cannot read as an approval.
 pub fn added_approvals(
     root: &Path,
     from: &str,
     to: &View,
-) -> Result<Vec<(String, Option<String>)>, String> {
+) -> Result<Vec<(String, Option<Approval>)>, String> {
     let mut args = vec![
         "diff",
         "--name-only",
@@ -546,7 +558,7 @@ pub fn added_approvals(
         .zip(contents)
         .map(|(path, bytes)| {
             let record = bytes.and_then(|bytes| parse_approval(&path, &bytes).ok());
-            (path, record.map(|record| record.key))
+            (path, record)
         })
         .collect())
 }

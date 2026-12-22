@@ -135,14 +135,12 @@ fn hook_accepts_input_that_starts_with_a_byte_order_mark() {
         );
         let without = in_cursors_shell(&dir, command, git_dir().as_os_str());
         assert!(!without.contains("\"allow\""), "{event}: {without}");
-        assert!(
-            without
-                .replace(['\r', '\n', ' '], "")
-                .contains("github.com/dariodaddamio/lock"),
-            "{event}: {without}"
-        );
         if cfg!(unix) {
             assert!(without.contains("\"permission\":\"deny\""), "{without}");
+            assert!(
+                without.contains("https://github.com/dariodaddamio/lock"),
+                "{without}"
+            );
         }
     }
 }

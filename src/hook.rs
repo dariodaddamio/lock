@@ -1227,7 +1227,9 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
         )));
     }
 
-    if Path::new(path).ends_with("pre-commit")
+    if Path::new(path)
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("pre-commit"))
         && let Ok(hooks) = install::git_hooks_dir(root)
         && install::husky_scripts(&hooks).is_some()
         && canonical_existing(&install::commit_script(&hooks))

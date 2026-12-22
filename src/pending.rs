@@ -92,7 +92,7 @@ fn ledger(git: &Path) -> PathBuf {
     git.join("lock").join("approved")
 }
 
-/// Notes the id of an approval that a person just gave on this machine. The note sits in
+/// Notes an approval that a person just gave on this machine, by its `Approval::print`. The note sits in
 /// lock's own state, which no agent call may change, so it tells the record of a person
 /// from one that an agent wrote and committed.
 pub fn remember_approval(root: &Path, approval: &str) -> Result<(), String> {
@@ -103,6 +103,11 @@ pub fn remember_approval(root: &Path, approval: &str) -> Result<(), String> {
     fs::create_dir_all(git_dir(root).join("lock"))
         .and_then(|_| fs::write(&file, ids.join("\n") + "\n"))
         .map_err(|error| format!("could not note the approval: {error}"))
+}
+
+/// Drops the notes of `remember_approval`, when an agent may have written to them.
+pub fn forget_approvals(root: &Path) {
+    let _ = fs::remove_file(ledger(&git_dir(root)));
 }
 
 /// The file of `remember_approval` in this checkout.

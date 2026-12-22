@@ -941,6 +941,23 @@ check "forged: a staged approval is unstaged" 'unforged && [ -z "$(git diff --ca
 forge_on_branch() { git checkout -qb side; forge_and_commit; git checkout -q main; }
 fresh; act forge_on_branch; act git merge -q side
 check "forged: merging a branch with a forged approval is undone" 'unforged'
+fresh; git init -q --bare "$ONCE/remote$ONCE_N"; git remote add origin "$ONCE/remote$ONCE_N"; git push -q -u origin main 2>/dev/null
+forge_and_push() { forge_and_commit; git push -q; }
+act forge_and_push
+check "forged: a push in the same command does not vouch for the approval" 'unforged'
+fresh; echo x > other.ts; save
+amend() { forge; git commit -q --amend -m amended; }
+act amend
+check "forged: an amended commit with a forged approval is undone" 'unforged && [ "$(git log -1 --format=%s)" = change ]'
+reuse() {
+  region C; for record in .locks/approvals/*.json; do edit "s/$(region_sum B)/$(region_sum C)/" "$record"; done
+  git add -A; git commit -qm reused
+}
+fresh; chat app.ts A B own; act reuse
+check "forged: an open approval cannot be rewritten for another text" '! git show HEAD:app.ts | grep -q "say C;" && ! grep -q "say C;" app.ts'
+forge_notes() { region B; rm -rf .git/lock; mkdir -p .git/lock; echo forged > .git/lock/approved; }
+fresh; act forge_notes
+check "forged: lock's notes are dropped when its state was deleted" '[ ! -e .git/lock/approved ] && grep -q "say A;" app.ts'
 commit_record() { approve_tag A B; git add -A; git commit -qm record; }
 fresh; act commit_record
 check "forged: a commit with only an approval is undone" 'unforged'
