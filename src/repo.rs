@@ -514,6 +514,38 @@ pub fn committed_keys(root: &Path, revs: &[&str]) -> Result<HashSet<String>, Str
     Ok(keys)
 }
 
+/// The files with approvals that differ between a commit and `to`, a commit or the
+/// index, each with its key, or `None` when lock cannot read it as an approval.
+pub fn added_approvals(
+    root: &Path,
+    from: &str,
+    to: &View,
+) -> Result<Vec<(String, Option<String>)>, String> {
+    let mut args = vec![
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--diff-filter=d",
+    ];
+    match to {
+        View::Index => args.extend(["--cached", from]),
+        View::Commit(rev) => args.extend([from, rev]),
+        View::Worktree => args.push(from),
+    }
+    args.extend(["--", APPROVALS]);
+    let paths = nul_paths(&git(root, &args)?);
+    let contents = to.read_all(root, &paths);
+    Ok(paths
+        .into_iter()
+        .zip(contents)
+        .map(|(path, bytes)| {
+            let record = bytes.and_then(|bytes| parse_approval(&path, &bytes).ok());
+            (path, record.map(|record| record.key))
+        })
+        .collect())
+}
+
 fn approval_names(root: &Path, commit: &str) -> Result<HashSet<String>, String> {
     git(
         root,

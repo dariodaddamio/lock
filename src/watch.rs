@@ -25,15 +25,16 @@ use crate::install::ensure_git_hook;
 use crate::pending;
 use crate::regions::{decode, hash, regions, splice, supports_markers};
 use crate::repo::{
-    FILE_LOCKS, Records, View, WHOLE_FILE, disk_approvals, epoch_seconds, git, git_dir, git_text,
-    lock_state, parse_file_locks, unsupported_among, violations,
+    APPROVALS, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals, committed_keys,
+    disk_approvals, epoch_seconds, git, git_dir, git_text, lock_state, parse_approval,
+    parse_file_locks, unsupported_among, violations,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// A copy older than this belongs to a command that never reported back.
 const STALE_SECONDS: u64 = 6 * 60 * 60;
@@ -404,6 +405,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "agentSays": crate::card::requester().1,
         "owner": crate::owner::current(),
         "inProgress": in_progress(root),
+        "index": index_state(root),
         "preCommitMode": file_mode(&root.join(&pre_commit)),
     });
     fs::write(dir.join(MANIFEST), format!("{manifest:#}\n"))
@@ -970,6 +972,12 @@ fn in_progress(root: &Path) -> bool {
     .any(|name| dir.join(name).exists())
 }
 
+fn index_state(root: &Path) -> Option<String> {
+    let index = fs::metadata(git_dir(root).join("index")).ok()?;
+    let changed = index.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(format!("{} {}", index.len(), changed.as_nanos()))
+}
+
 fn put(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
     let full = root.join(path);
     match bytes {
@@ -992,33 +1000,94 @@ fn count(bytes: Option<&[u8]>, needle: &str) -> usize {
     })
 }
 
+struct HeadMove<'a> {
+    root: &'a Path,
+    snapshot: &'a Snapshot,
+    old: Option<String>,
+    clean: Option<bool>,
+    known: Option<HashSet<String>>,
+}
+
+impl HeadMove<'_> {
+    fn new<'a>(root: &'a Path, snapshot: &'a Snapshot) -> HeadMove<'a> {
+        HeadMove {
+            root,
+            snapshot,
+            old: snapshot.field("head").map(str::to_string),
+            clean: None,
+            known: None,
+        }
+    }
+
+    fn known(&mut self) -> Result<&HashSet<String>, String> {
+        if self.known.is_none() {
+            let mut known = pending::remembered_approvals(self.root);
+            let mut revs = vec!["--remotes"];
+            revs.extend(self.old.as_deref());
+            known.extend(committed_keys(self.root, &revs)?);
+            for path in self.snapshot.files() {
+                if path.starts_with(&format!("{APPROVALS}/"))
+                    && let Some(bytes) = self.snapshot.read(self.root, &path)?.flatten()
+                    && let Ok(record) = parse_approval(&path, &bytes)
+                {
+                    known.insert(record.key);
+                }
+            }
+            self.known = Some(known);
+        }
+        Ok(self.known.get_or_insert_default())
+    }
+
+    fn unknown_approvals(&mut self, from: &str, to: &View) -> Result<Vec<String>, String> {
+        let added = added_approvals(self.root, from, to)?;
+        if added.is_empty() {
+            return Ok(Vec::new());
+        }
+        let known = self.known()?;
+        Ok(added
+            .into_iter()
+            .filter(|(_, key)| key.as_ref().is_none_or(|key| !known.contains(key)))
+            .map(|(path, _)| path)
+            .collect())
+    }
+
+    fn check(&mut self, old: &str, new: &str) -> Result<bool, String> {
+        let base = git_text(self.root, &["merge-base", old, new])?;
+        let head = View::Commit("HEAD".into());
+        Ok(violations(self.root, &head, &base)?.is_empty()
+            && self.unknown_approvals(&base, &head)?.is_empty())
+    }
+
+    fn is_clean(&mut self) -> bool {
+        if let Some(clean) = self.clean {
+            return clean;
+        }
+        let new = git_text(self.root, &["rev-parse", "--verify", "-q", "HEAD"]).ok();
+        let clean = match (self.old.clone(), new) {
+            (Some(old), Some(new)) if old != new => self.check(&old, &new).unwrap_or(false),
+            _ => true,
+        };
+        self.clean = Some(clean);
+        clean
+    }
+
+    fn brought(&mut self, path: &str, now: Option<&[u8]>) -> bool {
+        head::head(self.root) != self.old
+            && as_committed(self.root, path, self.old.as_deref(), now)
+            && self.is_clean()
+    }
+}
+
 /// Whether `to` is a state the command may leave a lock in: unchanged, approved, or
 /// the state it has in HEAD after a clean move of HEAD, such as a checkout or a pull.
 struct Judge<'a> {
     root: &'a Path,
     records: Records<'a>,
-    head_ok: Option<bool>,
-    old_head: Option<String>,
+    head: HeadMove<'a>,
     head_files: HashMap<String, Option<Vec<u8>>>,
 }
 
 impl Judge<'_> {
-    fn head_moved_cleanly(&mut self) -> bool {
-        if let Some(ok) = self.head_ok {
-            return ok;
-        }
-        let new_head = git_text(self.root, &["rev-parse", "--verify", "-q", "HEAD"]).ok();
-        let ok = match (&self.old_head, &new_head) {
-            (Some(old), Some(new)) if old != new => git_text(self.root, &["merge-base", old, new])
-                .ok()
-                .and_then(|base| violations(self.root, &View::Commit("HEAD".into()), &base).ok())
-                .is_some_and(|problems| problems.is_empty()),
-            _ => true,
-        };
-        self.head_ok = Some(ok);
-        ok
-    }
-
     fn head_state(&mut self, path: &str, id: &str) -> Option<String> {
         let root = self.root;
         let bytes = self
@@ -1033,7 +1102,7 @@ impl Judge<'_> {
         if self.records.allow(path, id, from, to).unwrap_or(false) {
             return true;
         }
-        to.is_some() && self.head_state(path, id).as_deref() == to && self.head_moved_cleanly()
+        to.is_some() && self.head_state(path, id).as_deref() == to && self.head.is_clean()
     }
 }
 
@@ -1226,6 +1295,8 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     let mut put_back: Vec<ask::Ask> = Vec::new();
     let copied = snapshot.files();
 
+    let mut head = HeadMove::new(root, snapshot);
+
     // The lock configuration: an agent may add whole-file locks and nothing else.
     let mut config: Vec<String> = copied
         .iter()
@@ -1252,6 +1323,9 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             )
             && old.iter().all(|item| new.contains(item))
         {
+            continue;
+        }
+        if head.brought(&path, now.as_deref()) {
             continue;
         }
         put(root, &path, before.as_deref())?;
@@ -1368,15 +1442,14 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     let mut judge = Judge {
         root,
         records: disk_approvals(root, None)?,
-        head_ok: None,
-        old_head: snapshot.field("head").map(str::to_string),
+        head,
         head_files: HashMap::new(),
     };
     let mut head_note = None;
-    if let Some(old) = judge.old_head.clone()
+    if let Some(old) = judge.head.old.clone()
         && let Some(new) = head::head(root)
         && old != new
-        && !judge.head_moved_cleanly()
+        && !judge.head.is_clean()
     {
         let ancestor = git(root, &["merge-base", "--is-ancestor", &old, &new]).is_ok();
         if ancestor {
@@ -1385,9 +1458,9 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             git(root, &["reset", "--soft", &old]).map_err(|error| {
                 format!("could not undo commits that skipped the lock hook: {error}")
             })?;
-            judge.head_ok = None;
+            judge.head.clean = None;
             head_note = Some(format!(
-                "lock: HEAD moved through commits that skipped the hook, so lock undid them ({}) and kept their changes staged.\n",
+                "lock: HEAD moved through commits with a locked change or an approval that no person approved, so lock undid them ({}) and kept their other changes staged.\n",
                 commits.lines().collect::<Vec<_>>().join(", ")
             ));
         } else {
@@ -1395,6 +1468,19 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
                 "lock: HEAD moved with locked changes; `lock check --base {old}` fails, so lock could not undo the commits.\n"
             ));
         }
+    }
+
+    if snapshot.field("index") != index_state(root).as_deref()
+        && let Ok(unknown) = judge.head.unknown_approvals("HEAD", &View::Index)
+        && !unknown.is_empty()
+    {
+        let mut args = vec!["--literal-pathspecs", "reset", "-q", "--"];
+        args.extend(unknown.iter().map(String::as_str));
+        git(root, &args)
+            .map_err(|error| format!("could not unstage approvals no person gave: {error}"))?;
+        undone.extend(unknown);
+        undone.sort();
+        undone.dedup();
     }
 
     // Whole-file locks, as the configuration listed them before the command.

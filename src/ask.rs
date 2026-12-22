@@ -302,6 +302,7 @@ pub fn confirm(root: &Path, call: &str) -> Result<Option<String>, String> {
             "Approved in Claude Code.",
         )?;
         watch::keep(root, &saved);
+        watch::keep_state(root, &pending::approval_notes(root));
         pending::forget(root, path, id, after);
         recorded.push(saved);
     }
