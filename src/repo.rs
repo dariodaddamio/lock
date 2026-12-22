@@ -489,6 +489,11 @@ impl Records<'_> {
 /// when a later commit deleted its file. In a shallow clone git knows only the newest
 /// commits; CI checks a full clone.
 pub fn committed_keys(root: &Path, revs: &[&str]) -> Result<HashSet<String>, String> {
+    let records = committed_approvals(root, revs)?;
+    Ok(records.into_iter().map(|record| record.key).collect())
+}
+
+fn committed_approvals(root: &Path, revs: &[&str]) -> Result<Vec<Approval>, String> {
     let mut args = vec![
         "--no-replace-objects",
         "rev-list",
@@ -504,14 +509,14 @@ pub fn committed_keys(root: &Path, revs: &[&str]) -> Result<HashSet<String>, Str
         .filter(|(_, path)| path.ends_with(".json"))
         .map(|(blob, _)| blob.to_string())
         .collect();
-    let mut keys = HashSet::new();
+    let mut records = Vec::new();
     for (blob, bytes) in blobs.iter().zip(cat_files(root, &blobs)) {
         let bytes = bytes.ok_or_else(|| {
             format!("git could not read {blob}, an approval in the history of this repository")
         })?;
-        keys.extend(parse_approval(blob, &bytes).ok().map(|record| record.key));
+        records.extend(parse_approval(blob, &bytes).ok());
     }
-    Ok(keys)
+    Ok(records)
 }
 
 /// The files with approvals that differ between a commit and `to`, a commit or the
@@ -583,6 +588,11 @@ fn approvals_since<'a>(root: &'a Path, view: &View, base: &str) -> Result<Record
         base: Some(base.to_string()),
         spent: OnceCell::new(),
     })
+}
+
+/// Where a check against `reference` starts: the commit where HEAD split off from it.
+pub fn split_from(root: &Path, reference: &str) -> Result<String, String> {
+    git_text(root, &["merge-base", reference, "HEAD"])
 }
 
 /// Uncommitted approvals, optionally limited to records for one path. Record files are
@@ -676,7 +686,7 @@ fn returned_without_approval(
     records: &Records,
     (base, rev): (&str, &str),
     (path, id): (&str, &str),
-    to: Option<&str>,
+    (from, to): (Option<&str>, Option<&str>),
 ) -> Result<bool, String> {
     let range = format!("{base}..{rev}");
     let mut args = vec![
@@ -691,6 +701,7 @@ fn returned_without_approval(
     if id == WHOLE_FILE {
         args.push(FILE_LOCKS);
     }
+    let mut given = None;
     for line in git_text(root, &args)?.lines() {
         let mut commits = line.split_whitespace();
         let Some(commit) = commits.next() else {
@@ -702,10 +713,17 @@ fn returned_without_approval(
         {
             continue;
         }
-        let there = approvals_since(root, &View::Commit(commit.to_string()), base)?;
-        if to.is_none() || there.allow(path, id, to, state.as_deref())? {
+        let given = match &given {
+            Some(given) => given,
+            None => given.insert(committed_approvals(root, &[rev])?),
+        };
+        let spent = records.spent()?;
+        let new = given.iter().filter(|record| !spent.contains(&record.key));
+        if to.is_none() || leads(new, path, id, to, state.as_deref()) {
             let used = committed_keys(root, &[commit])?;
-            if !records.allow_without(&used, path, id, state.as_deref(), to)? {
+            if !records.allow_without(&used, path, id, state.as_deref(), to)?
+                && !records.allow_without(&used, path, id, from, to)?
+            {
                 return Ok(true);
             }
         }
@@ -827,7 +845,8 @@ fn compare(
             approved = records.allow_without(used, path, id, from, to)?;
         }
         if approved && let View::Commit(rev) = target {
-            approved = !returned_without_approval(root, records, (base, rev), (path, id), to)?;
+            approved =
+                !returned_without_approval(root, records, (base, rev), (path, id), (from, to))?;
         }
         if !approved {
             let stays = match &after {

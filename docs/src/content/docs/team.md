@@ -107,40 +107,47 @@ With `v0.3.6`, the version in the workflow above, the job prints one line for ea
 LOCKED src/pricing.ts :: pricing-copy changed without approval. Run `lock approve pricing-copy` in your own terminal, then commit again.
 ```
 
-The change is already committed, so `lock approve` alone finds nothing to approve. If you
-did approve it and the check still fails, the approval may be
+The change is already committed, so `lock approve` alone finds nothing to approve. It needs
+`--base` with the ref that the job compared with. Newer versions print the whole command:
+
+```text
+Lock: 1 locked change has no approval:
+  src/pricing.ts  "pricing-copy"  1 line changed
+The change is committed already. Approve it in your own terminal with
+`lock approve --base origin/main pricing-copy`, then commit the new approval.
+```
+
+If you did approve the change and the check still fails, the approval may be
 [used up](/lock/using/#how-long-an-approval-lasts).
 
 ### On a pull request
 
 The job compares your branch with the commit where it left its target branch. To keep the
-change, take your commits back to that commit, approve the change, and commit again. Commit
-or stash other work first, because everything that is staged goes into the new commit. In
-this example the target branch is `main`. If your workflow sets `base`, use that ref in
-place of `origin/main`.
+change, approve it and add the approval in a new commit. In this example the target branch
+is `main`. If your workflow sets `base`, use that ref in place of `origin/main`.
 
 ```sh
 git fetch origin
-git reset --soft "$(git merge-base origin/main HEAD)"
-git diff --cached
-lock approve
+lock approve --base origin/main
 git status -uall
 git add -- .locks/approvals/<approval-file>.json
-git commit
+git commit -m "Approve the new tagline"
+git push
 ```
-
-`git reset --soft` keeps your changes staged, and `git diff --cached` shows them, so you can
-check that they are yours before you go on. The branch becomes one commit, so you have to
-force-push it. If other people work on the same branch, agree on that with them first.
 
 If you do not want the change, restore the locked text in a new commit instead, and the
 check passes. Your own commit check compares with the last commit, so it asks for
 `lock approve` before it accepts that commit.
 
+Version 0.3.6 has no `--base`. There, run
+`git reset --soft "$(git merge-base origin/main HEAD)"`, look at `git diff --cached`, run
+`lock approve`, and commit the changes with the approval. The branch becomes one commit,
+so you have to force-push it.
+
 ### After a push to the main branch
 
-Do not reset here, because other people may already have pulled these commits. The job
-compared the push with the commit before it. The next push is compared with the commit that
-is there now, so the unapproved text counts as the locked text from then on, and no later
-check reports it. If you do not want it, restore the old text, run `lock approve`, and
-commit both.
+The job compared the push with the commit before it. The next push is compared with the
+commit that is there now, so the unapproved text counts as the locked text from then on,
+and no later check reports it. To keep the text, run the command that the job printed and
+commit the approval, so that the record exists. If you do not want the text, restore the
+old one, run `lock approve`, and commit both.

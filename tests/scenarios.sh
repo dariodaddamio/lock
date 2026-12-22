@@ -852,6 +852,20 @@ unmark() { printf '{"cwd":"%s","tool_name":"Write","tool_input":{"file_path":"%s
 fresh; out="$(unmark)"
 check "card: the hook says that only the markers go" 'case "$out" in *"the text inside it stays"*"agents can change the text"*) true;; *) false;; esac'
 
+fresh; git checkout -qb topic; region B; save
+out="$("$LOCK" check --base main 2>&1)"
+check "committed: CI names the command that finds the committed change" 'case "$out" in *"lock approve --base main tag"*) true;; *) false;; esac'
+out="$("$LOCK" check --base HEAD~1 2>&1)"
+check "committed: a relative ref becomes a commit that stays the same" 'case "$out" in *"lock approve --base $(git rev-parse HEAD~1) tag"*) true;; *) false;; esac'
+out="$("$LOCK" check --base 2>&1)"
+check "committed: --base without a ref says so" 'case "$out" in *"--base needs a ref"*) true;; *) false;; esac'
+approve_tag A B
+check "committed: the approval alone can be committed and CI passes" 'staged && save && ci main'
+region A; save; approve_tag B A; save; region C; save; region B; save
+check "committed: a branch with several unapproved steps is refused" '! ci main'
+approve_tag A B; save
+check "committed: one new approval of the whole change repairs it" 'ci main'
+
 act_hook() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OROOT" "$1" | "$LOCK" hook claude; }
 act() { act_hook PreToolUse >/dev/null; "$@" >/dev/null 2>&1; out="$(act_hook PostToolUse 2>/dev/null)"; }
 forge() { region B; approve_tag A B; git add -A; }
