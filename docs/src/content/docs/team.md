@@ -61,8 +61,9 @@ jobs:
 ```
 
 The action downloads the release named by its tag, compares it with that release's
-`SHA256SUMS`, and runs `lock check --base`. `fetch-depth: 0` fetches the whole history,
-which the check needs to find the commit where the branch started.
+`SHA256SUMS`, and runs `lock check --base`. `fetch-depth: 0` fetches the whole history. The
+check needs it to find the commit where the branch started, and to see whether an approval
+was used before. Without it, versions after 0.3.6 fail and say so.
 
 | Input | Default | What it sets |
 | --- | --- | --- |

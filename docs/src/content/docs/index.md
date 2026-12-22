@@ -74,6 +74,8 @@ A hook is a command that a program runs at a fixed moment. Here the agent runs
 `lock` before and after each tool call and at the end of each turn, and git runs it
 before each commit. If `core.hooksPath` is set, the commit check goes into that folder
 instead of `.git/hooks`. With Husky 9 it goes into `.husky/pre-commit`, which you commit.
+The check goes before the other commands of a hook, because one of them could end it. A
+hook that is not a shell script stays as it is, and `lock install` tells you what to add.
 
 If git ignores one of the hook files, `lock install` warns you and prints the
 `.gitignore` lines that fix it, because your teammates would not get that file.
