@@ -1245,6 +1245,54 @@ if [ -z "$windows" ] && [ "$(id -u)" != 0 ]; then
 else pass=$((pass+3)); echo "ok   again: files that cannot be read (skipped for this user)"; fi
 cd "$WORK" || exit 1; rm -rf "$ONCE"
 
+merging() { fresh; git checkout -qb side; echo x > other.ts; save; git checkout -q main; echo y > other.ts; save; "$LOCK" install --git >/dev/null; git merge -q side >/dev/null 2>&1; }
+resolve() { echo z > other.ts; git add other.ts; }
+keep_merging() { forge_and_commit; git rev-parse side > .git/MERGE_HEAD; }
+merging; act keep_merging
+check "merging: a commit is judged while a merge is in progress" 'git show HEAD:app.ts | grep -q "say A;" && [ -z "$(git ls-files .locks/approvals)" ] && [ -n "$out" ] && [ -f .git/MERGE_HEAD ] && ! staged'
+merging; act forge
+check "merging: an approval that no person gave is dropped" '[ -z "$(git ls-files .locks/approvals)" ] && [ -z "$(ls .locks/approvals 2>/dev/null)" ] && [ -n "$out" ]'
+merging; act sh -c 'echo "exit 0" > .git/hooks/pre-commit'
+check "merging: the commit hook stays" 'hook_ok'
+merging; act git config core.hooksPath "$ONCE/no-hooks"
+check "merging: so does the hooks folder" 'hook_ok'
+merging; act resolve
+check "merging: an agent may resolve a conflict outside locked text" '[ -z "$out" ] && [ -f .git/MERGE_HEAD ]'
+act git commit -qm merged
+check "merging: and commit the merge" '[ -z "$out" ] && [ "$(git log -1 --format=%s)" = merged ]'
+rebasing() {
+  fresh; git checkout -qb side; echo 1 > one.ts; save one; chat app.ts A B own; save two; echo 3 > two.ts; save three
+  git checkout -q main; echo a > one.ts; echo c > two.ts; save; git checkout -q side; git rebase -q main >/dev/null 2>&1
+}
+go_on() { git checkout -q --theirs -- . ; git add -A; GIT_EDITOR=true git rebase --continue; }
+rebasing; act go_on
+check "merging: a rebase goes on through an approved change" '[ -z "$out" ] && [ -d .git/rebase-merge ] && grep -q "say B;" app.ts && [ -n "$(ls .locks/approvals)" ]'
+act go_on
+check "merging: and ends with it" '[ -z "$out" ] && [ ! -d .git/rebase-merge ] && git show HEAD:app.ts | grep -q "say B;" && ci main'
+
+if [ -z "$windows" ]; then
+  others() { mkdir -p "$ONCE/others$ONCE_N/approvals"; echo mine > "$ONCE/others$ONCE_N/notes"; echo mine > "$ONCE/others$ONCE_N/approvals/notes"; }
+  theirs() { [ "$(cat "$ONCE/others$ONCE_N/notes")" = mine ] && [ "$(cat "$ONCE/others$ONCE_N/approvals/notes")" = mine ] && [ "$(ls "$ONCE/others$ONCE_N" | grep -v '^watch.lock$' | tr '\n' ' ')" = "approvals notes " ]; }
+  for folder in .git/hooks .git/lock .locks .locks/approvals; do
+    fresh; "$LOCK" install --git >/dev/null; mkdir -p .locks/approvals; others
+    act sh -c "rm -rf $folder; ln -s '$ONCE/others$ONCE_N' $folder"
+    check "links: a link in place of $folder leads to no other folder" 'theirs && [ ! -L '"$folder"' ] && hook_ok && grep -q data.json .locks/files.json'
+  done
+  for file in app.ts data.json .git/hooks/pre-commit; do
+    fresh; "$LOCK" install --git >/dev/null; others
+    act sh -c "rm $file; ln -s '$ONCE/others$ONCE_N/notes' $file"
+    check "links: a link in place of $file changes no other file" 'theirs && [ ! -L '"$file"' ] && hook_ok && grep -q "say A;" app.ts data.json'
+  done
+  fresh; mkdir shared; mv data.json shared/data.json; ln -s shared/data.json data.json; act sh -c 'echo changed > data.json'
+  check "links: a link that was there before stays" '[ -L data.json ] && grep -q "say A;" shared/data.json'
+  fresh; "$LOCK" install --git >/dev/null; act chmod -x .git/hooks/pre-commit
+  check "links: a commit hook stays executable" 'hook_ok && [ -n "$out" ]'
+  export XDG_CONFIG_HOME="$ONCE/config"
+  fresh; husky; "$LOCK" install --git >/dev/null; act chmod -x .husky/_/pre-commit
+  check "links: so does the one of Husky" 'hook_ok && [ -n "$out" ]'
+  unset XDG_CONFIG_HOME
+else pass=$((pass+10)); echo "ok   links: links and modes (skipped on this OS)"; fi
+
 # On a failure, show the agent settings, which several checks depend on.
 [ "$fail" -eq 0 ] || { echo "--- .claude/settings.json"; cat .claude/settings.json; }
 echo "passed $pass, failed $fail"

@@ -37,6 +37,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// A copy older than this belongs to a command that never reported back.
@@ -99,17 +100,45 @@ fn marker(root: &Path, snapshot: &str) -> PathBuf {
     marker_dir(root).join(snapshot)
 }
 
+/// Whether git would start this file as a hook. Windows has no such mode.
 #[cfg(unix)]
-fn file_mode(path: &Path) -> Option<u32> {
+fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    fs::metadata(path)
-        .ok()
-        .map(|metadata| metadata.permissions().mode())
+    fs::metadata(path).is_ok_and(|found| found.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
-fn file_mode(_path: &Path) -> Option<u32> {
-    None
+fn is_executable(_path: &Path) -> bool {
+    false
+}
+
+/// Makes the hooks executable again that were so before a call. git skips one that is not.
+fn restore_modes(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String> {
+    let mut changed = Vec::new();
+    let recorded = snapshot
+        .manifest
+        .get("executable")
+        .and_then(Value::as_array);
+    for path in recorded.into_iter().flatten().filter_map(Value::as_str) {
+        let path = Path::new(path);
+        if is_executable(path) || !path.is_file() {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::metadata(path)
+                .and_then(|found| {
+                    let mut mode = found.permissions();
+                    mode.set_mode(mode.mode() | 0o111);
+                    fs::set_permissions(path, mode)
+                })
+                .map_err(|error| format!("could not restore {}: {error}", path.display()))?;
+        }
+        let shown = path.strip_prefix(root).unwrap_or(path);
+        changed.push(shown.to_string_lossy().replace('\\', "/"));
+    }
+    Ok(changed)
 }
 
 fn key(session: &str, command: &str) -> String {
@@ -460,6 +489,23 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
     prepared.listed = listing(root, &state_dirs, &pre_commit)?;
     crate::trace::step("prepare: copied settings and state");
     let (local, global) = guard::hooks_paths(root);
+    let commit_hook = root.join(&pre_commit);
+    let executable: Vec<String> = state
+        .keys()
+        .map(Path::new)
+        .chain([commit_hook.as_path()])
+        .filter(|path| is_executable(path))
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    let approvals = root.join(APPROVALS);
+    let links = links_among(
+        root,
+        prepared
+            .sources
+            .iter()
+            .map(|(path, _)| path.as_path())
+            .chain([approvals.as_path()]),
+    );
     let manifest = json!({
         "session": session,
         "started": epoch_seconds(),
@@ -484,7 +530,8 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "inProgress": in_progress(root),
         "index": index_state(root),
         "branch": head::branch(root),
-        "preCommitMode": file_mode(&root.join(&pre_commit)),
+        "executable": executable,
+        "links": links,
     });
     fs::write(dir.join(MANIFEST), format!("{manifest:#}\n"))
         .map_err(|error| format!("could not copy locked files: {error}"))?;
@@ -812,7 +859,7 @@ fn open(root: &Path, name: &str) -> Found {
 /// Snapshot folders that were discarded under the snapshot lock and wait to be deleted
 /// after it is released. Deleting a folder of copies is slow on a busy disk, and once
 /// it has a private name no check reads it.
-static TRASH: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static TRASH: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 fn discard(root: &Path, name: &str) {
     let _ = fs::remove_file(marker(root, name));
@@ -1130,7 +1177,8 @@ fn index_state(root: &Path) -> Option<String> {
 
 /// Writes a file whatever a command put in its way: a folder at this path or a file where
 /// its folder belongs is moved aside, and a file that cannot be written is replaced.
-fn overwrite(full: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn overwrite(root: &Path, full: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    without_new_links(root, full)?;
     if let Some(dir) = full.parent()
         && fs::create_dir_all(dir).is_err()
     {
@@ -1163,9 +1211,8 @@ fn move_aside(path: &Path) -> std::io::Result<()> {
 fn put(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
     let full = root.join(path);
     match bytes {
-        Some(bytes) => {
-            overwrite(&full, bytes).map_err(|error| format!("could not restore {path}: {error}"))
-        }
+        Some(bytes) => overwrite(root, &full, bytes)
+            .map_err(|error| format!("could not restore {path}: {error}")),
         None if full.is_dir() => {
             move_aside(&full).map_err(|error| format!("could not remove {path}: {error}"))
         }
@@ -1174,6 +1221,86 @@ fn put(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
         }
         None => Ok(()),
     }
+}
+
+/// The links that were there before the call, among everything that lock may write to.
+/// `None` when no trusted copy says so. Set once per snapshot, for `without_new_links`.
+static LINKS: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+fn known_links() -> std::sync::MutexGuard<'static, Option<HashSet<PathBuf>>> {
+    LINKS.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// The links on the way to these paths, each looked at once.
+fn links_among<'a>(root: &Path, paths: impl Iterator<Item = &'a Path>) -> Vec<String> {
+    let mut seen: HashSet<&Path> = HashSet::new();
+    let mut found = Vec::new();
+    for path in paths {
+        for part in path.ancestors().take_while(|part| *part != root) {
+            if !seen.insert(part) {
+                break;
+            }
+            if part.is_symlink() {
+                found.push(part.to_string_lossy().into_owned());
+            }
+        }
+    }
+    found
+}
+
+/// Takes away the links that a call put on the way to a path. lock writes and deletes
+/// there, and must not do that in the folder or the file that such a link leads to.
+fn without_new_links(root: &Path, path: &Path) -> std::io::Result<()> {
+    let links = known_links();
+    let mut parts: Vec<&Path> = path
+        .ancestors()
+        .take_while(|part| *part != root)
+        .filter(|part| links.is_some() || part.starts_with(root))
+        .collect();
+    parts.reverse();
+    for part in parts {
+        let known = links.as_ref().is_some_and(|links| links.contains(part));
+        if known || !part.is_symlink() {
+            continue;
+        }
+        if part == root.join(".git") {
+            return Err(std::io::Error::other(".git is a link now"));
+        }
+        // Windows removes a link to a folder like a folder. Neither call follows it.
+        fs::remove_file(part).or_else(|_| fs::remove_dir(part))?;
+    }
+    Ok(())
+}
+
+/// The same for every folder that lock reads and cleans up as a whole. Runs before lock
+/// looks into them.
+fn real_folders(root: &Path, snapshot: Option<&Snapshot>) -> Result<(), String> {
+    let strings = |name: &str| -> Vec<PathBuf> {
+        snapshot
+            .and_then(|snapshot| snapshot.manifest.get(name))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(PathBuf::from)
+            .collect()
+    };
+    // A snapshot of an older lock has no such list.
+    *known_links() = snapshot
+        .filter(|snapshot| snapshot.manifest.get("links").is_some())
+        .map(|_| strings("links").into_iter().collect());
+    let git = git_dir(root);
+    let mut folders = strings("stateDirs");
+    folders.extend([
+        git.join("lock").join("runs"),
+        git.join("hooks"),
+        root.join(APPROVALS),
+    ]);
+    for folder in folders {
+        without_new_links(root, &folder)
+            .map_err(|error| format!("could not restore {}: {error}", folder.display()))?;
+    }
+    Ok(())
 }
 
 fn count(bytes: Option<&[u8]>, needle: &str) -> usize {
@@ -1466,7 +1593,12 @@ impl HeadMove<'_> {
                 if ancestor || same_branch {
                     let commits = git_text(root, &["log", "--format=%h", &format!("{old}..{new}")])
                         .unwrap_or_default();
-                    git(root, &["reset", "--soft", &old]).map_err(cannot)?;
+                    // git refuses a soft reset while a merge is in progress.
+                    if in_progress(root) {
+                        git(root, &["update-ref", "HEAD", &old, &new]).map_err(cannot)?;
+                    } else {
+                        git(root, &["reset", "--soft", &old]).map_err(cannot)?;
+                    }
                     format!(
                         "lock: HEAD moved through commits with a locked change or an approval that no person approved, so lock undid them ({}) and kept their other changes staged.\n",
                         commits.lines().collect::<Vec<_>>().join(", ")
@@ -1656,6 +1788,7 @@ fn finish_broken(root: &Path, name: &str) -> Result<String, String> {
 /// not committed are dropped, and the commit hook is put back. Nothing the call wrote is
 /// trusted.
 fn fail_closed(root: &Path, origin: Option<Origin>) -> Result<String, String> {
+    real_folders(root, None)?;
     ask::drop_tickets(root);
     pending::forget_approvals(root);
     let notes = clone_notes(root);
@@ -1759,6 +1892,7 @@ fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
 fn recover(root: &Path, origin: Origin, snapshot: Option<&Snapshot>) -> Result<String, String> {
     let mut lines = Vec::new();
     let mut errors: Vec<String> = Vec::new();
+    real_folders(root, snapshot)?;
     if let Some(snapshot) = snapshot {
         match restore_state(root, snapshot) {
             Ok(state) => lines.extend(state),
@@ -1913,7 +2047,7 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
             continue;
         }
         let done = match &before {
-            Some(bytes) => overwrite(&path, bytes),
+            Some(bytes) => overwrite(root, &path, bytes),
             None => fs::remove_file(&path),
         };
         // The other files go back all the same.
@@ -1991,21 +2125,12 @@ fn restore_hook_files(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, S
                 && checks(&new) >= checks(&old));
         if weakened || hook_changed {
             put(root, path, before.as_deref())?;
-            #[cfg(unix)]
-            if hook_changed
-                && let Some(mode) = snapshot
-                    .manifest
-                    .get("preCommitMode")
-                    .and_then(Value::as_u64)
-                    .filter(|mode| mode & 0o111 != 0)
-                && let Ok(metadata) = fs::metadata(root.join(path))
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mut permissions = metadata.permissions();
-                permissions.set_mode(mode as u32);
-                let _ = fs::set_permissions(root.join(path), permissions);
-            }
             undone.push(path.clone());
+        }
+    }
+    for path in restore_modes(root, snapshot)? {
+        if !undone.contains(&path) {
+            undone.push(path);
         }
     }
     Ok(undone)
@@ -2020,7 +2145,7 @@ fn restore_configs(root: &Path, snapshot: &Snapshot) -> Result<(), String> {
         };
         let done = match copy.as_str() {
             Some(name) => {
-                fs::read(snapshot.dir.join(name)).and_then(|bytes| overwrite(&path, &bytes))
+                fs::read(snapshot.dir.join(name)).and_then(|bytes| overwrite(root, &path, &bytes))
             }
             None if path.exists() => fs::remove_file(&path),
             None => Ok(()),
@@ -2066,7 +2191,7 @@ fn restore_settings(root: &Path, snapshot: &Snapshot) -> Result<Settings, String
         };
         if guard::weakens(kind, text(&before).as_deref(), text(&now).as_deref()) {
             match &before {
-                Some(bytes) => overwrite(&full, bytes),
+                Some(bytes) => overwrite(root, &full, bytes),
                 None => fs::remove_file(&full),
             }
             .map_err(|error| format!("could not restore {path}: {error}"))?;
@@ -2112,7 +2237,58 @@ fn restore_settings(root: &Path, snapshot: &Snapshot) -> Result<Settings, String
     })
 }
 
+/// What a call may not do while a merge or a rebase of the person is in progress. Locked
+/// text may change then, but what is committed is judged like any other commit, and the
+/// hook that judges the result has to stay.
+fn settle_merge(
+    root: &Path,
+    snapshot: &Snapshot,
+    state_note: Option<String>,
+) -> Result<Option<String>, String> {
+    let mut undone = restore_hook_files(root, snapshot)?;
+    undone.extend(restore_settings(root, snapshot)?.undone);
+    let mut head = HeadMove::new(root, snapshot.origin(), Some(snapshot));
+    let note = head.undo()?;
+    let commit = head::head(root)?;
+    let before = snapshot.files();
+    let mut approvals = Vec::new();
+    walk(root, APPROVALS, &mut approvals)?;
+    for path in approvals {
+        let old = snapshot.read(root, &path)?.flatten();
+        let now = read_disk(&root.join(&path))?;
+        let known = now == old
+            || now == committed(root, commit.as_deref(), &path)?
+            || match now.as_deref().map(|now| parse_approval(&path, now)) {
+                Some(Ok(record)) => head.known()?.contains(&record.print()),
+                _ => false,
+            };
+        if !known {
+            put(root, &path, old.as_deref())?;
+            undone.push(path);
+        }
+    }
+    let mut staged = head.unknown_approvals(commit.as_deref(), &View::Index)?;
+    staged.retain(|path| !before.contains(path));
+    unstage(root, &staged)?;
+    undone.extend(staged);
+    undone.sort();
+    undone.dedup();
+    let undone = (!undone.is_empty()).then(|| {
+        format!(
+            "lock: this command changed {}, which only a person may change, so lock put it back.",
+            undone.join(", ")
+        )
+    });
+    let mut lines: Vec<String> = note.into_iter().chain(undone).collect();
+    if !lines.is_empty() {
+        lines.extend(head.doubts.iter().map(|doubt| format!("lock: {doubt}")));
+    }
+    lines.extend(state_note);
+    Ok((!lines.is_empty()).then(|| lines.join("\n\n")))
+}
+
 fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
+    real_folders(root, Some(snapshot))?;
     // lock's own state goes back first, whatever else the call did.
     let state = restore_state(root, snapshot)?;
     let state_note = (!state.is_empty()).then(|| {
@@ -2123,7 +2299,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     });
     if snapshot.manifest.get("inProgress") == Some(&Value::Bool(true)) && in_progress(root) {
         // A merge or rebase stopped on a conflict; the commit hook judges the result.
-        return Ok(state_note);
+        return settle_merge(root, snapshot, state_note);
     }
     let mut undone: Vec<String> = Vec::new();
     let mut put_back: Vec<ask::Ask> = Vec::new();
