@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -79,6 +80,23 @@ fn nul_paths(bytes: &[u8]) -> Vec<String> {
         .filter(|path| !path.is_empty())
         .map(|path| String::from_utf8_lossy(path).into_owned())
         .collect()
+}
+
+/// A file in the working tree, or `None` when there is none at this path. A file that is
+/// there and cannot be read is an error.
+pub fn read_disk(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidFilename
+            ) || path.is_dir() =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(format!("could not read {}: {error}", path.display())),
+    }
 }
 
 /// Where the locks are read from.

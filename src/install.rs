@@ -9,7 +9,8 @@
 //! the error of PowerShell. A POSIX shell runs the words between the
 //! backticks as a command, which is only a comment and gives nothing.
 
-use crate::repo::git_text;
+use crate::regions::hash;
+use crate::repo::{git_text, read_disk};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,6 +65,46 @@ fn object(value: &mut Value) -> Result<&mut Map<String, Value>, String> {
     value
         .as_object_mut()
         .ok_or_else(|| "expected a JSON object".to_string())
+}
+
+/// Whether an entry of a hook file is known to run lock for every tool call and to block
+/// the call when lock says so. Text around the command, a matcher for some tools, or a
+/// short timeout can each keep lock from running or from blocking.
+pub(crate) fn runs_lock(entry: &Value, host: &str, event: &str) -> bool {
+    let known = [
+        if host == "cursor" {
+            cursor_command()
+        } else {
+            hook_command(host, event)
+        },
+        format!("lock hook {host}"),
+    ];
+    let fits = |hook: &Value, more: &[&str]| {
+        hook.as_object().is_some_and(|hook| {
+            hook.iter().all(|(key, value)| match key.as_str() {
+                "type" => value == "command",
+                "command" => value
+                    .as_str()
+                    .is_some_and(|command| known.iter().any(|form| form == command)),
+                "timeout" => value.as_u64().is_some_and(|seconds| seconds >= 60),
+                "matcher" => matches!(value.as_str(), Some("" | "*")),
+                "failClosed" => value.is_boolean(),
+                other => more.contains(&other),
+            })
+        })
+    };
+    if host == "cursor" {
+        return entry.get("command").is_some() && fits(entry, &[]);
+    }
+    fits(entry, &["hooks"])
+        && entry
+            .get("hooks")
+            .and_then(Value::as_array)
+            .is_some_and(|hooks| {
+                hooks
+                    .iter()
+                    .any(|hook| hook.get("command").is_some() && fits(hook, &["statusMessage"]))
+            })
 }
 
 pub(crate) fn mentions_lock(entries: &Value) -> bool {
@@ -220,10 +261,12 @@ fn shown(root: &Path, path: &Path) -> String {
 
 /// The directory that holds this clone's git hooks.
 pub(crate) fn git_hooks_dir(root: &Path) -> Result<PathBuf, String> {
-    Ok(match git_text(root, &["config", "core.hooksPath"]) {
-        Ok(custom) if !custom.is_empty() => root.join(custom),
-        _ => root.join(git_text(root, &["rev-parse", "--git-path", "hooks"])?),
-    })
+    Ok(
+        match git_text(root, &["config", "--type=path", "core.hooksPath"]) {
+            Ok(custom) if !custom.is_empty() => root.join(custom),
+            _ => root.join(git_text(root, &["rev-parse", "--git-path", "hooks"])?),
+        },
+    )
 }
 
 /// The line that `lock install` adds to the pre-commit hook.
@@ -248,30 +291,130 @@ pub(crate) fn husky_scripts(hooks: &Path) -> Option<&Path> {
         .then_some(scripts)
 }
 
-/// The beginning of a commit script up to the line that runs the lock check, or `None`
-/// when no line does so in a way that stops the commit. What comes after that line cannot
-/// take the check away. `stops` says that the script runs under `sh -e`, as Husky does it,
-/// where a command that fails ends the script.
+fn idle(line: &str) -> bool {
+    line.trim().is_empty() || line.trim_start().starts_with('#')
+}
+
+/// Whether a line of a commit script is the lock check and stops the commit when it
+/// fails. `stops` says that the script runs under `sh -e`, where a command that fails
+/// ends it. `rest` is what comes after the line.
+fn is_check(line: &str, stops: bool, rest: &str) -> bool {
+    if line.trim_end() == git_hook_line() {
+        return true;
+    }
+    let command = line.trim().split(" #").next().unwrap_or_default();
+    let (check, otherwise) = match command.split_once("||") {
+        Some((check, otherwise)) => (check, Some(otherwise.trim())),
+        None => (command, None),
+    };
+    let blocks = match otherwise {
+        None => stops || rest.lines().all(idle),
+        Some(exit) => matches!(exit, "exit" | "exit 1" | "exit $?" | "exit \"$?\""),
+    };
+    // A shell passes the return of a Windows line ending on as part of the option.
+    check.trim() == "lock check --staged" && blocks && !line.contains('\r')
+}
+
+/// The beginning of a commit script up to the line with the lock check, or `None` when
+/// there is no such line. It says where the check is, so that agents leave it alone, and
+/// not that the check runs; see `runs_check`.
 pub(crate) fn up_to_check(script: &str, stops: bool) -> Option<&str> {
-    let own = git_hook_line();
-    let idle = |line: &str| line.trim().is_empty() || line.trim_start().starts_with('#');
     let mut end = 0;
     for line in script.split_inclusive('\n') {
         end += line.len();
-        let command = line.trim().split(" #").next().unwrap_or_default();
-        let (check, otherwise) = match command.split_once("||") {
-            Some((check, otherwise)) => (check, Some(otherwise.trim())),
-            None => (command, None),
-        };
-        let blocks = match otherwise {
-            None => stops || script[end..].lines().all(idle),
-            Some(exit) => matches!(exit, "exit" | "exit 1" | "exit $?" | "exit \"$?\""),
-        };
-        if line.trim_end() == own || (check.trim() == "lock check --staged" && blocks) {
+        if is_check(line, stops, &script[end..]) {
             return Some(&script[..end]);
         }
     }
     None
+}
+
+/// Whether a commit script is known to run the lock check. Any command before the check
+/// could end the script, skip the check or give `lock` another meaning, so only comments
+/// and shell options may stand there.
+pub(crate) fn runs_check(script: &str, husky: bool) -> bool {
+    let mut stops = husky;
+    let mut end = 0;
+    for line in script.split_inclusive('\n') {
+        // Husky passes the script to `sh -e` itself.
+        if end == 0 && !husky && line.starts_with("#!") && !is_shell(line) {
+            return false;
+        }
+        end += line.len();
+        match line.trim() {
+            _ if is_check(line, stops, &script[end..]) => return true,
+            "set -e" | "set -eu" | "set -ue" | "set -euo pipefail" => stops = true,
+            "set -u" => {}
+            _ if idle(line) => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether the first line of a script starts a shell that runs every line.
+fn is_shell(line: &str) -> bool {
+    let mut words = line.trim_start_matches("#!").split_whitespace();
+    let mut named = || words.next()?.rsplit('/').next();
+    let mut shell = named();
+    if shell == Some("env") {
+        shell = named();
+    }
+    matches!(shell, Some("sh" | "bash" | "dash" | "zsh" | "ksh"))
+        && words.all(|option| matches!(option, "-e" | "-u" | "-eu"))
+}
+
+/// Whether git can start a hook. On Unix it skips one that is not executable.
+pub(crate) fn can_start(hook: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(hook).is_ok_and(|found| found.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    hook.is_file()
+}
+
+/// Fingerprints of the file `h` that each version of Husky 9 generates, without comments
+/// and empty lines: 9.0.1, 9.0.2, 9.0.6, 9.0.7, 9.0.11, 9.1.0, 9.1.2 and 9.1.3.
+const HUSKY_RUNNERS: [&str; 8] = [
+    "b4b605f02218e49f92d437c0a447422cf962979c9805ec0722fd73bb12fc14ca",
+    "4cfec33fb6483d59ef799858e8ae5df0dfc98454ea386145c8382024076e9566",
+    "0ee76fc9c7a5dbce7cede4a7c6d99683c5e817164d5d86366541f008577daaa1",
+    "60898241f581d3f63d82dc61e43edbebcce35969496d446eadc3fba0854963ad",
+    "38db74aaa760471c57f52d64b89894a2a66098045068776c01fdde3518cdf8fb",
+    "035106e41eb342267fe34024d2aaebf81588523b28d46714283a273f62abdfa5",
+    "b4d32bb43592bfdc3a4077f47985f69777539e69ed16907148044b1d2b54f6ea",
+    "237b908c80bcad80439474bb49def6559697dbabee6cb2d6f6c969f354886d81",
+];
+
+/// Whether the files that Husky generated in `hooks` run the script that people write.
+pub(crate) fn husky_runs(hooks: &Path) -> bool {
+    let code = |name: &str| -> Option<String> {
+        let text = fs::read_to_string(hooks.join(name)).ok()?;
+        let lines = text.split('\n').filter(|line| !idle(line));
+        let lines: Vec<&str> = lines.map(|line| line.trim_matches([' ', '\t'])).collect();
+        text.starts_with("#!/usr/bin/env sh\n")
+            .then(|| lines.join("\n"))
+    };
+    let calls = [". \"$(dirname \"$0\")/h\"", ". \"${0%/*}/h\""];
+    can_start(&hooks.join("pre-commit"))
+        && code("pre-commit").is_some_and(|code| calls.contains(&code.as_str()))
+        && code("h").is_some_and(|code| HUSKY_RUNNERS.contains(&hash(code.as_bytes()).as_str()))
+}
+
+/// Whether Husky may be turned off on this machine: by the environment, or by the file
+/// that it runs before each hook.
+pub(crate) fn husky_off() -> bool {
+    std::env::var("HUSKY").is_ok_and(|value| value == "0")
+        || crate::guard::husky_settings()
+            .and_then(|file| fs::read(file).ok())
+            .is_some_and(|bytes| {
+                String::from_utf8_lossy(&bytes)
+                    .lines()
+                    .filter(|line| !idle(line))
+                    .any(|line| line.contains("HUSKY") || line.contains("exit"))
+            })
 }
 
 /// Whether a change to a Husky script leaves the lock check as it is. Agents may edit
@@ -283,6 +426,18 @@ pub(crate) fn keeps_check(before: Option<&str>, after: Option<&str>) -> bool {
     checked(before).is_none() || checked(before) == checked(after)
 }
 
+/// Adds the lock check when the commit script has none. For a repair after an agent
+/// command, which leaves a script that a person arranged as it is.
+pub(crate) fn keep_git_hook(root: &Path) -> Result<(), String> {
+    let dir = git_hooks_dir(root)?;
+    let husky = husky_scripts(&dir).is_some();
+    let script = read_disk(&commit_script(&dir))?.unwrap_or_default();
+    if up_to_check(&String::from_utf8_lossy(&script), husky).is_none() {
+        ensure_git_hook(root)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn ensure_git_hook(root: &Path) -> Result<String, String> {
     let dir = git_hooks_dir(root)?;
     let husky = husky_scripts(&dir).is_some();
@@ -290,32 +445,47 @@ pub(crate) fn ensure_git_hook(root: &Path) -> Result<String, String> {
     if husky {
         remove_lock_lines(&dir.join("pre-commit"))?;
     }
-    let start = if husky { "" } else { "#!/bin/sh\n" };
-    let current = fs::read_to_string(&hook).unwrap_or_else(|_| start.into());
     let line = git_hook_line();
-    let ours = |existing: &str| existing.ends_with("# lock");
-    if current.lines().any(|existing| existing == line)
-        || (!current.lines().any(ours) && up_to_check(&current, husky).is_some())
+    let start = if husky { "" } else { "#!/bin/sh\n" };
+    let current = match read_disk(&hook)? {
+        None => start.to_string(),
+        Some(bytes) => String::from_utf8(bytes).unwrap_or_else(|_| "#!not text".into()),
+    };
+    if !husky && current.starts_with("#!") && !is_shell(current.lines().next().unwrap_or_default())
     {
+        return Ok(format!(
+            "{} is not a shell script that lock knows, so lock did not change it, and the commit check is not verified. Make it run `lock check --staged` first, and stop the commit when that fails.",
+            shown(root, &hook)
+        ));
+    }
+    let executable = |hook: &Path| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(hook, fs::Permissions::from_mode(0o755));
+        }
+        #[cfg(not(unix))]
+        let _ = hook;
+    };
+    if runs_check(&current, husky) {
+        if !husky && !can_start(&hook) {
+            executable(&hook);
+        }
         return Ok("The pre-commit hook already runs the lock check.".into());
     }
-    // An older lock line is replaced, so the hook always runs the current check.
-    let kept: Vec<&str> = current.lines().filter(|existing| !ours(existing)).collect();
-    let text = if husky {
-        let first = kept.iter().take_while(|row| row.starts_with('#')).count();
-        [&kept[..first], &[line.as_str()], &kept[first..]]
-            .concat()
-            .join("\n")
-    } else {
-        format!("{}\n{line}", kept.join("\n").trim_end())
-    };
+    // The check goes before every command, because one of them could end the script. An
+    // older lock line is replaced, so the hook always runs the current check.
+    let kept: Vec<&str> = current
+        .lines()
+        .filter(|existing| !existing.ends_with("# lock"))
+        .collect();
+    let first = kept.iter().take_while(|row| row.starts_with('#')).count();
+    let text = [&kept[..first], &[line.as_str()], &kept[first..]]
+        .concat()
+        .join("\n");
     fs::create_dir_all(hook.parent().unwrap_or(&dir)).map_err(|error| error.to_string())?;
-    fs::write(&hook, format!("{text}\n")).map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&hook, fs::Permissions::from_mode(0o755));
-    }
+    fs::write(&hook, format!("{}\n", text.trim_end())).map_err(|error| error.to_string())?;
+    executable(&hook);
     Ok(format!(
         "Added the lock check to {}.{}",
         shown(root, &hook),

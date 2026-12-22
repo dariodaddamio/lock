@@ -4,7 +4,8 @@
 
 use crate::hook::{self, Host, Outcome};
 use crate::install::{
-    AGENT_FILES, commit_script, git_hooks_dir, husky_scripts, mentions_lock, up_to_check,
+    AGENT_FILES, can_start, commit_script, git_hooks_dir, husky_off, husky_runs, husky_scripts,
+    runs_check, runs_lock,
 };
 use crate::repo::{View, WHOLE_FILE, git_text, inventory};
 use crate::{pending, repo};
@@ -145,23 +146,49 @@ fn commit_hook_check(root: &Path) -> Check {
         return missing();
     };
     let husky = husky_scripts(&dir).is_some();
-    let Ok(text) = fs::read_to_string(commit_script(&dir)) else {
+    let script = commit_script(&dir);
+    let Ok(text) = fs::read_to_string(&script) else {
         return missing();
     };
-    if up_to_check(&text, husky).is_none() {
-        return if text.lines().any(|line| line.ends_with("# lock")) {
-            Check::warn(
-                "The pre-commit hook is from an older lock",
-                "Run `lock install --git` to update it.",
+    let unsure =
+        |why: &str, fix: &str| Check::fail(format!("The commit check is not verified: {why}"), fix);
+    if !runs_check(&text, husky) {
+        return if text.contains("lock check") {
+            unsure(
+                "a command before it could end the script, or a failed check does not stop the commit",
+                "Run `lock install --git`, which puts the check first. In a hook that is not a shell script, run `lock check --staged` first yourself.",
             )
         } else {
             missing()
         };
     }
-    if husky && !(dir.join("pre-commit").is_file() && dir.join("h").is_file()) {
+    if !husky {
+        return if can_start(&script) {
+            Check::pass("The pre-commit hook runs the lock check")
+        } else {
+            unsure(
+                "git cannot start the hook, because the file is not executable",
+                "Run `lock install --git`.",
+            )
+        };
+    }
+    let setup = "Run `npx husky`, or the install command of your package manager.";
+    if !(dir.join("pre-commit").is_file() && dir.join("h").is_file()) {
         return Check::fail(
             "Husky's own files are missing, so git runs no pre-commit hook",
-            "Run `npx husky`, or the install command of your package manager.",
+            setup,
+        );
+    }
+    if !husky_runs(&dir) {
+        return unsure(
+            "the files that Husky generated are not from a version of Husky 9 that lock knows",
+            setup,
+        );
+    }
+    if husky_off() {
+        return unsure(
+            "Husky may be turned off on this machine",
+            "Remove `HUSKY=0` from the environment, and `HUSKY` and `exit` from ~/.config/husky/init.sh.",
         );
     }
     Check::pass("The pre-commit hook runs the lock check")
@@ -214,14 +241,44 @@ fn check_agent_file(path: &Path, agent: &str, file: &str, contract: &str) -> Res
         .filter(|event| {
             !settings
                 .pointer(&format!("/hooks/{event}"))
-                .is_some_and(mentions_lock)
+                .and_then(Value::as_array)
+                .is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|entry| runs_lock(entry, flag(agent), event))
+                })
         })
         .collect();
+    let off = |file: &Path| {
+        fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|settings| settings.get("disableAllHooks") == Some(&Value::Bool(true)))
+    };
+    let mut switches = vec![
+        path.to_path_buf(),
+        path.with_file_name("settings.local.json"),
+    ];
+    switches.extend(home_agent_file(agent));
+    if agent == "Claude Code"
+        && let Some(switch) = switches.iter().find(|file| off(file))
+    {
+        return Err(Check::fail(
+            format!(
+                "{file} does not run: {} turns all hooks off",
+                switch.display()
+            ),
+            "Remove `disableAllHooks` from that file.",
+        ));
+    }
     if missing.is_empty() {
         Ok(())
     } else {
         Err(Check::fail(
-            format!("{file} lacks the lock hook for: {}", missing.join(", ")),
+            format!(
+                "{file} lacks the lock hook, or has it in a form that is not verified, for: {}",
+                missing.join(", ")
+            ),
             format!("Run `lock install --{}` to add it.", flag(agent)),
         ))
     }
