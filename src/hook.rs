@@ -14,6 +14,7 @@ use crate::repo::{
 };
 use crate::{guard, install, patch, pending, shell, watch};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -368,6 +369,9 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
         }
     }
     roots = unique;
+    if roots.is_empty() {
+        roots = project_roots(payload);
+    }
     let Some(root) = roots.first().cloned().or_else(|| find_root(&cwd)) else {
         return Ok(Outcome::Allow);
     };
@@ -620,6 +624,33 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
         return Ok(Outcome::Ask(ask::question(&asks)));
     }
     Ok(Outcome::Deny(reasons(&refusals)))
+}
+
+/// The project of an agent whose call starts outside every repository. A command can still
+/// reach the project from there. An edit names its file, so it is not looked up here.
+fn project_roots(payload: &Value) -> Vec<PathBuf> {
+    let tool = text(payload, &["tool_name", "toolName"])
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if EDIT_WORDS.iter().any(|word| tool.contains(word)) {
+        return Vec::new();
+    }
+    let workspaces = payload.get("workspace_roots").and_then(Value::as_array);
+    let mut roots: Vec<PathBuf> = std::env::var_os("CLAUDE_PROJECT_DIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(
+            workspaces
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from),
+        )
+        .flat_map(|folder| enclosing_roots(&folder))
+        .collect();
+    let mut seen = HashSet::new();
+    roots.retain(|root| seen.insert(root.clone()));
+    roots
 }
 
 fn decide_nested_edit(
