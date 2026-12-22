@@ -166,7 +166,17 @@ impl View {
     /// Paths that mention `LOCKED:`, found with `git grep` so large repositories stay
     /// fast, and what git could not read while it looked.
     fn grep(&self, root: &Path) -> Result<(Vec<String>, String), String> {
-        let mut args = vec!["grep", "-l", "-z", "-F", "-e", "LOCKED:"];
+        // A setting of the user must not color the names or change where git looks.
+        let mut args = vec![
+            "grep",
+            "--no-color",
+            "--no-recurse-submodules",
+            "-l",
+            "-z",
+            "-F",
+            "-e",
+            "LOCKED:",
+        ];
         match self {
             View::Worktree => args.push("--untracked"),
             View::Index => args.push("--cached"),
@@ -506,6 +516,14 @@ pub fn inventory(root: &Path, view: &View) -> Result<Locks, String> {
     paths.sort();
     paths.dedup();
     let contents = view.read_all(root, &paths)?;
+    if let View::Commit(_) = view
+        && let Some((path, _)) = paths
+            .iter()
+            .zip(&contents)
+            .find(|(path, bytes)| bytes.is_none() && !whole.contains(path))
+    {
+        return Err(format!("git found a lock in {path} and then not the file"));
+    }
     locks_in(paths.iter().zip(contents.iter()), &whole)
 }
 
@@ -1251,6 +1269,15 @@ fn compare(
     }
     if let View::Worktree = target {
         changed.extend(skipped_by_git(root)?);
+        if repair {
+            // A filter can make a changed file look the same to git.
+            let marked = base_view.marked(root)?;
+            changed.extend(
+                marked
+                    .into_iter()
+                    .filter(|path| supports_markers(path) && root.join(path).exists()),
+            );
+        }
     }
     changed.sort();
     changed.dedup();
