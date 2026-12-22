@@ -18,6 +18,8 @@ pub struct Pending {
     pub after: Option<String>,
     pub before_text: String,
     pub after_text: String,
+    /// What the file still holds when only the lock goes; see `card::Change`.
+    pub stays: Option<String>,
     /// Which agent and tool asked, in plain words, if the record says.
     pub asked_by: Option<String>,
     /// What the agent said the change is for.
@@ -51,6 +53,7 @@ pub fn save(
     id: &str,
     before: (Option<String>, &str),
     after: (Option<String>, &str),
+    stays: Option<&str>,
     requester: (Option<&str>, Option<&str>),
 ) {
     if DRY_RUN.load(Ordering::SeqCst) {
@@ -65,6 +68,7 @@ pub fn save(
         "after": after.0,
         "beforeText": before.1,
         "afterText": after.1,
+        "stays": stays,
         "askedBy": requester.0,
         "agentSays": requester.1,
         "at": crate::repo::epoch_seconds(),
@@ -139,6 +143,7 @@ pub fn list(root: &Path) -> Vec<Pending> {
                 after: text("after"),
                 before_text: text("beforeText").unwrap_or_default(),
                 after_text: text("afterText").unwrap_or_default(),
+                stays: text("stays"),
                 asked_by: text("askedBy"),
                 agent_says: text("agentSays"),
                 at: value.get("at").and_then(Value::as_u64),

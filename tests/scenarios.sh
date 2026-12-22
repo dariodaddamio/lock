@@ -832,6 +832,26 @@ check "mdx: an edit inside either form is refused" '[ -n "$(mdx page.mdx)" ] && 
 edit 's/say A;/say B;/' page.mdx
 check "mdx: the commit check sees the change" '! staged'
 
+says() { git add -A; out="$("$LOCK" check --staged 2>&1)"; case "$out" in *"$1"*) true;; *) false;; esac; }
+fresh; list ""
+check "card: a file that loses only its lock stays" 'says "removes the lock; the file stays"'
+echo "say B;" > data.json
+check "card: a file that loses its lock and changes says both" 'says "removes the lock and changes the file (1 line changed)"'
+rm data.json
+check "card: a file that loses its lock and goes away is deleted" 'says "deletes the file"'
+list data.json
+check "card: a locked file that goes away is deleted" 'says "deletes the file"'
+fresh; printf 'top\nsay A;\n' > app.ts
+check "card: a region that loses only its markers keeps its text" 'says "removes the lock; the text inside it stays"'
+printf 'top\nsay B;\n' > app.ts
+check "card: a region that goes away with its text says so" 'says "removes the lock and the text inside it"'
+printf 'say A;\ntop\n' > app.ts; printf 'say A;\n/* LOCKED: tag START */\nsay A;\n/* LOCKED: tag END */\n' > other.ts; save
+printf 'say A;\n' > other.ts
+check "card: the same line elsewhere does not count as the text" 'says "removes the lock and the text inside it"'
+unmark() { printf '{"cwd":"%s","tool_name":"Write","tool_input":{"file_path":"%s/app.ts","content":"top\\nsay A;\\n"}}' "$OROOT" "$OROOT" | "$LOCK" hook claude; }
+fresh; out="$(unmark)"
+check "card: the hook says that only the markers go" 'case "$out" in *"the text inside it stays"*"agents can change the text"*) true;; *) false;; esac'
+
 act_hook() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OROOT" "$1" | "$LOCK" hook claude; }
 act() { act_hook PreToolUse >/dev/null; "$@" >/dev/null 2>&1; out="$(act_hook PostToolUse 2>/dev/null)"; }
 forge() { region B; approve_tag A B; git add -A; }

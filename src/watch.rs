@@ -23,7 +23,9 @@ use crate::head;
 use crate::hook::{HOOK_CONFIGS, canonical_existing, protected_dirs};
 use crate::install::ensure_git_hook;
 use crate::pending;
-use crate::regions::{Guarded, decode, hash, keep_guarded, regions, splice, supports_markers};
+use crate::regions::{
+    Guarded, decode, hash, keep_guarded, regions, splice, supports_markers, text_left,
+};
 use crate::repo::{
     APPROVALS, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals, committed_keys,
     disk_approvals, epoch_seconds, git, git_dir, git_text, lock_state, parse_approval,
@@ -1552,6 +1554,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
                 to,
                 &String::from_utf8_lossy(now.as_deref().unwrap_or_default()),
             ),
+            None,
             snapshot.requester(),
         );
         put_back.push(ask::Ask {
@@ -1564,6 +1567,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             after_text: now
                 .as_deref()
                 .map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
+            stays: None,
             lines: None,
             note: String::new(),
         });
@@ -1632,6 +1636,10 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             {
                 continue;
             }
+            let stays = match (next, now_text.as_deref()) {
+                (None, Some(now)) => text_left(&region.text, &before_text, now),
+                _ => None,
+            };
             pending::save(
                 root,
                 path,
@@ -1642,6 +1650,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
                     next.map(|candidate| candidate.text.as_str())
                         .unwrap_or_default(),
                 ),
+                stays.as_deref(),
                 snapshot.requester(),
             );
             put_back.push(ask::Ask {
@@ -1651,6 +1660,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
                 after: None,
                 before_text: region.text.clone(),
                 after_text: next.map(|candidate| candidate.text.clone()),
+                stays,
                 lines: Some(region.lines),
                 note: region.note.clone(),
             });

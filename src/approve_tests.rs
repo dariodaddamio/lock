@@ -29,6 +29,7 @@ fn item(path: &str, id: &str, pending: bool, after: Option<&str>) -> Candidate {
         after: after.map(str::to_string),
         before_text: "old".into(),
         after_text: "new".into(),
+        stays: None,
         pending: pending.then(|| Pending {
             file: PathBuf::from("p.json"),
             path: path.into(),
@@ -37,6 +38,7 @@ fn item(path: &str, id: &str, pending: bool, after: Option<&str>) -> Candidate {
             after: None,
             before_text: String::new(),
             after_text: String::new(),
+            stays: None,
             asked_by: Some("Codex, shell command `sed -i s/a/b/ a.ts`".into()),
             agent_says: Some("Shorten the tagline".into()),
             at: Some(crate::repo::epoch_seconds() - 300),

@@ -136,9 +136,11 @@ file yourself. Then run `lock approve` and commit the change with its approval.
 You can also ask the agent to delete a region's two marker lines. `lock` treats that like
 any other edit to locked text, so you [approve that exact edit](#approve-an-agents-change).
 
-`lock approve` describes a removed region as "removes the lock and the text inside it",
-and a removed whole-file lock as "deletes the file". It uses the same words when only
-the lock goes away. The approval itself changes neither the text nor the file.
+`lock approve` says what the change takes away: "removes the lock; the file stays" and
+"removes the lock; the text inside it stays" when only the lock goes, and "deletes the
+file" or "removes the lock and the text inside it" when the content goes too. Once the lock
+is gone, agents can change what stays. The approval itself changes neither the text nor the
+file. Version 0.3.6 always uses the words for removed content.
 
 ## How long an approval lasts
 

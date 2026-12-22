@@ -115,7 +115,12 @@ fn check(args: &[String]) -> Result<i32, String> {
                 path,
                 id,
                 before: &problem.before.text,
-                after: problem.after.as_ref().map(|entry| entry.text.as_str()),
+                after: problem
+                    .after
+                    .as_ref()
+                    .filter(|entry| entry.hash.is_some())
+                    .map(|entry| entry.text.as_str()),
+                stays: problem.stays.as_deref(),
                 lines: None,
                 note: None,
                 asked_by: None,

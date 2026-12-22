@@ -252,6 +252,22 @@ pub fn splice(path: &str, from: &[u8], into: &[u8], ids: &[&str]) -> Option<Vec<
     Some(encode(&text, new_bytewise))
 }
 
+/// The text between a region's markers, when a file that lost the markers still has it.
+/// A line that also occurs elsewhere proves nothing, so the new file must hold the text
+/// as often as the old one did.
+pub fn text_left(region: &str, old_file: &str, new_file: &str) -> Option<String> {
+    let rows: Vec<&str> = region.lines().collect();
+    let body = rows.get(1..rows.len().checked_sub(1)?)?;
+    let times = |file: &str| {
+        let lines: Vec<&str> = file.lines().collect();
+        lines
+            .windows(body.len().max(1))
+            .filter(|window| body.is_empty() || *window == body)
+            .count()
+    };
+    (times(new_file) >= times(old_file).max(1)).then(|| body.join("\n"))
+}
+
 fn guarded(path: &str, text: &str) -> Option<(usize, usize)> {
     let rows: Vec<&str> = text.split('\n').collect();
     let found = markers(path, &rows);

@@ -32,6 +32,7 @@ struct Candidate {
     after: Option<String>,
     before_text: String,
     after_text: String,
+    stays: Option<String>,
     pending: Option<Pending>,
     /// A change to agent settings outside the repository that lock put back after a
     /// command; approving writes it back.
@@ -48,6 +49,7 @@ impl Candidate {
             id: &self.id,
             before: &self.before_text,
             after: self.after.as_ref().map(|_| self.after_text.as_str()),
+            stays: self.stays.as_deref(),
             lines: self.lines,
             note: Some(&self.note),
             asked_by: self
@@ -176,6 +178,7 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             after: item.after.clone(),
             before_text: item.before_text.clone(),
             after_text: item.after_text.clone(),
+            stays: item.stays.clone(),
             pending: Some(item),
             setting: None,
             lines,
@@ -198,6 +201,7 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             after: problem.after.as_ref().and_then(|entry| entry.hash.clone()),
             before_text: problem.before.text.clone(),
             after_text: problem.after.map(|entry| entry.text).unwrap_or_default(),
+            stays: problem.stays,
             pending: None,
             setting: None,
         });
@@ -218,6 +222,7 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             after: setting.after.as_deref().map(|text| hash(text.as_bytes())),
             before_text: setting.before.clone().unwrap_or_default(),
             after_text: setting.after.clone().unwrap_or_default(),
+            stays: None,
             pending: None,
             lines: None,
             note: String::new(),
@@ -353,10 +358,10 @@ impl Review for Real<'_> {
         let _ = fs::write(&a, line(&change.before_text));
         let _ = fs::write(
             &b,
-            if change.after.is_some() {
-                line(&change.after_text)
-            } else {
-                String::new()
+            match (&change.after, &change.stays) {
+                (Some(_), _) => line(&change.after_text),
+                (None, Some(stays)) => line(stays),
+                (None, None) => String::new(),
             },
         );
         let plain = hunks(&a, &b, false);
