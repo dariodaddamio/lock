@@ -50,6 +50,15 @@ pub fn cursor_hooks() -> Option<PathBuf> {
     home().map(|home| home.join(".cursor").join("hooks.json"))
 }
 
+/// The file that Husky 9 runs before every hook. `HUSKY=0` in it turns all hooks off.
+pub fn husky_settings() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(".config")))
+        .map(|config| config.join("husky").join("init.sh"))
+}
+
 /// The guarded files outside the repository, with their kind.
 pub fn external() -> Vec<(PathBuf, Kind)> {
     let mut files = Vec::new();
@@ -217,7 +226,10 @@ fn enforcement_lines(kind: Kind, text: Option<&str>) -> Vec<String> {
 }
 
 /// `core.hooksPath` in the repository's own config and in the user's config.
-pub fn hooks_paths(root: &Path) -> (Option<String>, Option<String>) {
+pub type HooksPaths = (Option<String>, Option<String>);
+
+/// Reads both values of `core.hooksPath`.
+pub fn hooks_paths(root: &Path) -> HooksPaths {
     let mut local = None;
     let mut global = None;
     if let Ok(output) = git_text(
@@ -242,8 +254,9 @@ pub fn hooks_paths(root: &Path) -> (Option<String>, Option<String>) {
     (local, global)
 }
 
-/// Puts `core.hooksPath` back the way it was. Returns whether anything changed.
-pub fn restore_hooks_paths(root: &Path, before: &(Option<String>, Option<String>)) -> bool {
+/// Puts `core.hooksPath` back the way it was. Returns what it had become, or `None`
+/// when it had not changed.
+pub fn restore_hooks_paths(root: &Path, before: &HooksPaths) -> Option<HooksPaths> {
     let now = hooks_paths(root);
     let mut changed = false;
     for (scope, old, new) in [
@@ -259,7 +272,7 @@ pub fn restore_hooks_paths(root: &Path, before: &(Option<String>, Option<String>
             None => git_text(root, &["config", scope, "--unset-all", "core.hooksPath"]),
         };
     }
-    changed
+    changed.then_some(now)
 }
 
 #[cfg(test)]

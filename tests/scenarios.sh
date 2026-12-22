@@ -866,8 +866,71 @@ check "committed: a branch with several unapproved steps is refused" '! ci main'
 approve_tag A B; save
 check "committed: one new approval of the whole change repairs it" 'ci main'
 
+husky() {
+  git config core.hooksPath .husky/_; mkdir -p .husky/_; echo '*' > .husky/_/.gitignore
+  for name in pre-commit commit-msg pre-push; do printf '#!/usr/bin/env sh\n. "$(dirname "$0")/h"' > .husky/_/$name; chmod +x .husky/_/$name; done
+  cat > .husky/_/h <<'SH'
+#!/usr/bin/env sh
+n=$(basename "$0")
+s=$(dirname "$(dirname "$0")")/$n
+[ ! -f "$s" ] && exit 0
+i="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"
+[ -f "$i" ] && . "$i"
+[ "${HUSKY-}" = "0" ] && exit 0
+export PATH="node_modules/.bin:$PATH"
+sh -e "$s" "$@"
+c=$?
+[ $c != 0 ] && echo "husky - $n script failed (code $c)"
+exit $c
+SH
+}
+hook_ok() { "$LOCK" doctor 2>/dev/null | grep -q "^PASS  The pre-commit hook runs"; }
 act_hook() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OROOT" "$1" | "$LOCK" hook claude; }
 act() { act_hook PreToolUse >/dev/null; "$@" >/dev/null 2>&1; out="$(act_hook PostToolUse 2>/dev/null)"; }
+write_hook() { printf '{"cwd":"%s","tool_name":"Write","tool_input":{"file_path":"%s/.husky/pre-commit","content":"%s"}}' "$OROOT" "$OROOT" "$1" | "$LOCK" hook claude; }
+export XDG_CONFIG_HOME="$ONCE/config"; mkdir -p "$XDG_CONFIG_HOME/husky"
+HUSKY_INIT="$XDG_CONFIG_HOME/husky/init.sh"
+fresh; husky; printf '#!/bin/sh\necho lint\n' > .husky/pre-commit; cp .husky/_/pre-commit "$ONCE/wrapper"
+hook_ok; bare=$?
+"$LOCK" install --git >/dev/null
+check "husky: install puts the check first in the script that people commit" '[ $bare != 0 ] && [ "$(sed -n 2p .husky/pre-commit | cut -c1-15)" = "{ command -v lo" ] && [ "$(tail -n 1 .husky/pre-commit)" = "echo lint" ] && cmp -s .husky/_/pre-commit "$ONCE/wrapper"'
+check "husky: doctor finds the check" 'hook_ok'
+cp .husky/pre-commit "$ONCE/script"; "$LOCK" install --git >/dev/null; husky
+check "husky: installing either of them again changes nothing" 'cmp -s .husky/pre-commit "$ONCE/script" && cmp -s .husky/_/pre-commit "$ONCE/wrapper"'
+save; region B; git add -A
+check "husky: an unapproved change cannot be committed" '! git commit -qm no >/dev/null 2>&1'
+approve_tag A B; git add -A
+check "husky: an approved change can" 'git commit -qm yes >/dev/null 2>&1'
+act husky
+check "husky: an agent may install packages in a clone that is set up" '[ -z "$out" ]'
+act sh -c 'echo "echo test" >> .husky/pre-commit; echo "echo push" > .husky/pre-push'
+check "husky: an agent may add steps after the check and other scripts" '[ -z "$out" ] && grep -q "echo test" .husky/pre-commit && [ -f .husky/pre-push ]'
+act sh -c 'echo "echo only" > .husky/pre-commit'
+check "husky: a command cannot take the check out" 'hook_ok && [ -n "$out" ]'
+act edit 's/^#!.*$/exit 0/' .husky/pre-commit
+check "husky: a command cannot stop the script before the check" '! grep -qx "exit 0" .husky/pre-commit'
+act sh -c 'rm .husky/pre-commit'
+check "husky: a command cannot delete the script" 'hook_ok'
+act sh -c 'echo "exit 0" > .husky/_/h'
+check "husky: a command cannot change the generated files" 'hook_ok && ! grep -qx "exit 0" .husky/_/h'
+act sh -c 'echo "HUSKY=0" > "$XDG_CONFIG_HOME/husky/init.sh"'
+check "husky: a command cannot turn Husky off for the user" '[ ! -e "$HUSKY_INIT" ]'
+check "husky: an edit cannot take the check out" '[ -n "$(write_hook "echo only\\n")" ]'
+printf 'lock check --staged\nnpm test\n' > .husky/pre-commit
+check "husky: doctor finds a check that a person wrote" 'hook_ok && "$LOCK" install --git | grep -q "already runs"'
+check "husky: an edit may add steps after that check" '[ -z "$(write_hook "lock check --staged\\nnpm run lint\\n")" ] && [ -n "$(write_hook "npm run lint\\nlock check --staged\\n")" ]'
+printf 'lock check --staged || true\n' > .husky/pre-commit
+check "husky: a check that cannot stop the commit does not count" '! hook_ok'
+printf 'lock check --staged\n' > .husky/pre-commit; rm -r .husky/_
+check "husky: doctor says when Husky did not run in this clone" '! hook_ok && "$LOCK" doctor 2>/dev/null | grep -q "npx husky"'
+fresh; "$LOCK" install --git >/dev/null; act husky
+check "husky: the first setup by an agent is undone and explained" '[ -z "$(git config --local --get core.hooksPath)" ] && case "$out" in *"npx husky"*) true;; *) false;; esac'
+fresh; git config core.hooksPath .githooks; mkdir .githooks; printf '#!/bin/sh\nlock check --staged || exit $?\necho lint\n' > .githooks/pre-commit; chmod +x .githooks/pre-commit
+check "husky: doctor also finds a written check in another hooks folder" 'hook_ok'
+printf '#!/bin/sh\nlock check --staged\necho lint\n' > .githooks/pre-commit
+check "husky: there, a check whose result is ignored does not count" '! hook_ok'
+unset XDG_CONFIG_HOME
+
 forge() { region B; approve_tag A B; git add -A; }
 forge_and_commit() { forge; git commit -qm forged; }
 unforged() { grep -q "say A;" app.ts && git show HEAD:app.ts | grep -q "say A;" && [ -z "$(git ls-files .locks/approvals)" ] && [ -z "$(ls .locks/approvals 2>/dev/null)" ]; }

@@ -21,7 +21,7 @@ use crate::ask;
 use crate::guard;
 use crate::head;
 use crate::hook::{HOOK_CONFIGS, canonical_existing, protected_dirs};
-use crate::install::ensure_git_hook;
+use crate::install::{ensure_git_hook, husky_scripts, keeps_check, up_to_check};
 use crate::pending;
 use crate::regions::{
     Guarded, decode, hash, keep_guarded, regions, splice, supports_markers, text_left,
@@ -133,13 +133,21 @@ fn walk(root: &Path, dir: &str, found: &mut Vec<String>) {
     }
 }
 
-/// The pre-commit hook path and HEAD.
-fn hooks_and_head(root: &Path) -> (String, Option<String>) {
+fn hooks_and_head(root: &Path) -> (String, bool, Option<String>) {
     let hooks = git_text(root, &["rev-parse", "--git-path", "hooks"])
-        .unwrap_or_else(|_| ".git/hooks".into())
-        .trim()
-        .replace('\\', "/");
-    (format!("{hooks}/pre-commit"), head::head(root))
+        .unwrap_or_else(|_| ".git/hooks".into());
+    let hooks = PathBuf::from(hooks.trim().replace('\\', "/"));
+    let husky = husky_scripts(&root.join(&hooks)).is_some();
+    let script = if husky {
+        hooks.with_file_name("pre-commit")
+    } else {
+        hooks.join("pre-commit")
+    };
+    (
+        script.to_string_lossy().replace('\\', "/"),
+        husky,
+        head::head(root),
+    )
 }
 
 fn is_pre_commit(path: &str) -> bool {
@@ -184,6 +192,10 @@ fn state_files(root: &Path, dirs: &[PathBuf], pre_commit: &str) -> Vec<PathBuf> 
 }
 
 fn collect(dir: &Path, skip: Option<&Path>, found: &mut Vec<PathBuf>) {
+    if dir.is_file() {
+        found.push(dir.to_path_buf());
+        return;
+    }
     if skip.is_some_and(|skip| dir.starts_with(skip)) {
         return;
     }
@@ -305,7 +317,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
     };
     crate::trace::step("prepare: inspected older snapshots");
     let dir = prepared.dir.clone();
-    let (pre_commit, head) = hooks_and_head(root);
+    let (pre_commit, husky, head) = hooks_and_head(root);
     let worktree = View::Worktree.marked(root)?;
     prepared.unsupported = unsupported_among(root, &worktree);
     let watched = watched(root, &pre_commit, &worktree)?;
@@ -394,6 +406,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "background": background,
         "head": head,
         "preCommit": pre_commit,
+        "husky": husky,
         "files": files,
         "hashes": hashes,
         "external": external,
@@ -1371,6 +1384,8 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         undone.push(path);
     }
 
+    let husky = snapshot.manifest.get("husky") == Some(&Value::Bool(true));
+
     // The hook files must keep running lock.
     for path in &copied {
         let config = HOOK_CONFIGS.contains(&path.as_str());
@@ -1393,15 +1408,21 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
                         .and_then(|bytes| std::str::from_utf8(bytes).ok()),
                 ))
         } else {
-            count(now.as_deref(), "# lock") < count(before.as_deref(), "# lock")
+            !husky && count(now.as_deref(), "# lock") < count(before.as_deref(), "# lock")
         };
         // The commit hook may follow its committed content, as a pull or a checkout
         // updates it, but it may not lose lock's check or go away.
+        let script = |bytes: &Option<Vec<u8>>| bytes.as_deref().map(|bytes| decode(bytes).0);
+        let (old, new) = (script(&before), script(&now));
+        let checks = |script: &Option<String>| {
+            up_to_check(script.as_deref().unwrap_or_default(), husky).is_some()
+        };
         let hook_changed = !config
-            && before != now
+            && !(husky && keeps_check(old.as_deref(), new.as_deref()))
             && !(now.is_some()
                 && as_committed(root, path, None, now.as_deref())
-                && count(now.as_deref(), "# lock") >= count(before.as_deref(), "# lock"));
+                && count(now.as_deref(), "# lock") >= count(before.as_deref(), "# lock")
+                && (!checks(&old) || checks(&new)));
         if weakened || hook_changed {
             put(root, path, before.as_deref())?;
             #[cfg(unix)]
@@ -1424,6 +1445,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
 
     // Agent settings outside the repository may not turn hooks off.
     let mut settings_kept = false;
+    let mut husky_moved = false;
     let external = snapshot
         .manifest
         .get("external")
@@ -1473,8 +1495,9 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         .and_then(|pair| <&[Value; 2]>::try_from(pair.as_slice()).ok())
     {
         let text = |value: &Value| value.as_str().map(str::to_string);
-        if guard::restore_hooks_paths(root, &(text(local), text(global))) {
+        if let Some(moved) = guard::restore_hooks_paths(root, &(text(local), text(global))) {
             undone.push("core.hooksPath".into());
+            husky_moved = moved.0.is_some_and(|path| path.ends_with("/_"));
         }
     }
 
@@ -1711,6 +1734,8 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             undone.join(", "),
             if settings_kept {
                 " If the user changed the settings themselves while the command ran, nothing is lost: they can apply the change again with `lock approve` in their own terminal."
+            } else if husky_moved {
+                " This looks like the setup of Husky. Ask the user to run it once themselves, for example with `npx husky`. After that, installing packages changes nothing here."
             } else {
                 ""
             }

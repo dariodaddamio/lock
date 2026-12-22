@@ -12,7 +12,7 @@ use crate::repo::{
     APPROVALS, FILE_LOCKS, WHOLE_FILE, disk_approvals, enclosing_roots, find_root, git_dir,
     parse_file_locks,
 };
-use crate::{guard, patch, pending, shell, watch};
+use crate::{guard, install, patch, pending, shell, watch};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Read;
@@ -840,11 +840,11 @@ pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
         && let Ok(path) = String::from_utf8(output)
     {
         let path = PathBuf::from(path.trim());
-        dirs.push(if path.is_absolute() {
-            path
-        } else {
-            root.join(path)
-        });
+        let path = root.join(path);
+        if install::husky_scripts(&path).is_some() {
+            dirs.extend(guard::husky_settings());
+        }
+        dirs.push(path);
     }
     dirs.into_iter()
         .filter_map(|path| canonical_existing(&path))
@@ -1224,6 +1224,18 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
     if protected_target(root, protected, path) {
         return Ok(Refusal::hard(format!(
             "lock: {path} is part of lock's enforcement surface. Agents cannot edit it. Ask the user."
+        )));
+    }
+
+    if Path::new(path).ends_with("pre-commit")
+        && let Ok(hooks) = install::git_hooks_dir(root)
+        && install::husky_scripts(&hooks).is_some()
+        && canonical_existing(&install::commit_script(&hooks))
+            == canonical_existing(&root.join(path))
+        && !install::keeps_check(before, after)
+    {
+        return Ok(Refusal::hard(format!(
+            "lock: this edit to {path} changes the lock check or what runs before it. Keep everything up to the `lock check --staged` line as it is, or ask the user."
         )));
     }
 
