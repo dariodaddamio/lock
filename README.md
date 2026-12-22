@@ -6,18 +6,17 @@
 [![crates.io](https://img.shields.io/crates/v/lock-hook)](https://crates.io/crates/lock-hook)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`lock` prevents coding agents from being able to change parts of your repo that
-must not be changed. Full documentation is on
-[GitHub Pages](https://dariodaddamio.github.io/lock/).
+`lock` stops coding agents from changing the parts of your repository that you marked
+as settled, unless you approve the exact change.
 
 ![An agent's edit to a locked tagline is refused, and the file on disk stays unchanged](docs/public/edit-before-after.svg)
 
-Some parts of a project are settled, such as the copy on a landing page, a
-released changelog entry, or the timing of an animation. A coding agent cannot
-tell which parts those are, so it improves whatever looks improvable, and a rule in
-`AGENTS.md` does not stop it, because an agent can forget a rule in a long session.
-With `lock`, you mark the settled parts once, and from then on an agent cannot
-change them unless you approve the exact change.
+Some parts of a project are settled, such as the copy on a landing page, a released
+changelog entry, or the timing of an animation. A coding agent cannot tell which parts
+those are, so it improves whatever looks improvable. A rule in `AGENTS.md` does not
+stop it, because an agent can forget a rule in a long session. `lock` runs as a hook in
+Claude Code, Codex, and Cursor, compares each edit with the marked text, and refuses the
+edit before anything is written.
 
 ## Quick start
 
@@ -33,56 +32,35 @@ Or in PowerShell on Windows:
 irm https://raw.githubusercontent.com/dariodaddamio/lock/main/install.ps1 | iex
 ```
 
-With Rust, `cargo install lock-hook` installs the same `lock` command.
-
-To upgrade later, run `lock update`. It runs the official installer in the directory
-of the running binary, including the installer’s SHA256SUMS check. If cargo installed
-it, run `cargo install lock-hook --force` instead. `lock update --check` checks release
-tags with git without downloading or installing anything.
-
 Then run this in the root of your repository, and commit the files that it adds:
 
 ```sh
 lock install
 ```
 
-That is all the setup. Now tell your agent what to lock, for example "Lock the
-pricing tagline." The agent puts two comment lines around the text, and from then
-on `lock` refuses every change to that text that you have not approved.
+Restart your agent, accept its prompt to trust the folder or the hooks, and tell it what
+to lock, for example "Lock the pricing tagline." The agent puts two comment lines around
+the text:
 
-Each agent asks you once before it runs hooks from a repository. Claude Code asks
-whether you trust the folder, Codex asks you to trust the folder and then to review
-the new hooks, and Cursor reads `.cursor/hooks.json` when it opens the project. An
-agent finds `lock` on the PATH that it had when it started, so restart an agent
-that was already running when you installed `lock`. Codex keeps a background
-server, which `codex app-server daemon restart` restarts. Codex also stops running
-a hook that changed until you review it again, so after `lock install` updates the
-hooks, open `/hooks` in Codex and trust them.
+```ts
+/* LOCKED: pricing-copy START */
+export const tagline = "Pay for what you ship.";
+/* LOCKED: pricing-copy END */
+```
 
-`lock install` ends with these steps for your agents. Run `lock doctor` afterwards to
-check them: it prints a PASS, WARN, or FAIL line for each part of the setup and says how
-to fix it. A missing hook file for an agent that you use is a FAIL. If the hook files are in `.gitignore`, `lock install` and `lock doctor`
-warn you, because teammates do not get files that git ignores.
-
-The generated hook may also be registered in a provider's user configuration
-(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or the user's `.cursor` folder). `lock doctor`
-checks those applicable files when a repository registration is absent and shows
-the exact path. A PASS confirms the registration is present; it does not replace
-the provider's own trust or approval step.
-
-Lock coordinates concurrent hooks per repository using an operating-system file lock.
-This keeps duplicate registrations from replacing or deleting each other's snapshots.
-The operating system releases the coordination lock when the hook process exits.
+Run `lock doctor` to check the setup. The
+[full quick start](https://dariodaddamio.github.io/lock/#quick-start) covers the trust
+prompt of each agent, installing with cargo, and updating.
 
 ## Documentation
 
-- [Using lock](https://dariodaddamio.github.io/lock/using/) — day-to-day decisions and approvals.
-- [How it works](https://dariodaddamio.github.io/lock/how-it-works/) — the five check points.
-- [Limits](https://dariodaddamio.github.io/lock/limits/) — what lock does and does not stop.
-- [Commands](https://dariodaddamio.github.io/lock/commands/) — CLI reference.
-- [Lock markers](https://dariodaddamio.github.io/lock/markers/) — marker syntax and supported file types.
-- [Team setup](https://dariodaddamio.github.io/lock/team/) — protect a shared repository and its approvals.
-- [Questions](https://dariodaddamio.github.io/lock/faq/) — answers to common lock questions.
+- [Using lock](https://dariodaddamio.github.io/lock/using/): lock text, approve a change, remove a lock.
+- [How it works](https://dariodaddamio.github.io/lock/how-it-works/): the five points where `lock` checks a change.
+- [Limits](https://dariodaddamio.github.io/lock/limits/): what `lock` does not stop, and what catches it instead.
+- [Commands](https://dariodaddamio.github.io/lock/commands/): every command, exit code, and environment variable.
+- [Lock markers](https://dariodaddamio.github.io/lock/markers/): marker syntax and supported file types.
+- [Team setup](https://dariodaddamio.github.io/lock/team/): the CI check and code owner review.
+- [Questions](https://dariodaddamio.github.io/lock/faq/): moves, refused commits, updating, removing.
 
 ## Contributing
 
