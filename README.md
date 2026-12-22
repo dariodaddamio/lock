@@ -6,8 +6,8 @@
 [![crates.io](https://img.shields.io/crates/v/lock-hook)](https://crates.io/crates/lock-hook)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`lock` stops coding agents from changing the parts of your repository that you marked
-as settled, unless you approve the exact change.
+`lock` refuses or undoes a coding agent's changes to the parts of your repository that
+you marked as settled, until you approve the exact change.
 
 ![An agent's edit to a locked tagline is refused, and the file on disk stays unchanged](docs/public/edit-before-after.svg)
 
@@ -15,8 +15,9 @@ Some parts of a project are settled, such as the copy on a landing page, a relea
 changelog entry, or the timing of an animation. A coding agent cannot tell which parts
 those are, so it improves whatever looks improvable. A rule in `AGENTS.md` does not
 stop it, because an agent can forget a rule in a long session. `lock` runs as a hook in
-Claude Code, Codex, and Cursor, compares each edit with the marked text, and refuses the
-edit before anything is written.
+Claude Code, Codex, and Cursor. It refuses an edit to marked text before anything is
+written, puts marked text back after a shell command changed it, and refuses a commit
+that contains a change you did not approve.
 
 ## Quick start
 
@@ -32,15 +33,20 @@ Or in PowerShell on Windows:
 irm https://raw.githubusercontent.com/dariodaddamio/lock/main/install.ps1 | iex
 ```
 
-Then run this in the root of your repository, and commit the files that it adds:
+On Windows on ARM64, use PowerShell, because the shell installer has only the x64 build.
+If the installer says that `lock` is not on your PATH, add the line that it prints to
+your shell profile. Then open a new terminal and check that `lock --version` works.
+
+Run this in the root of a git repository, and commit the three agent hook files that it
+adds:
 
 ```sh
 lock install
 ```
 
-Restart your agent, accept its prompt to trust the folder or the hooks, and tell it what
-to lock, for example "Lock the pricing tagline." The agent puts two comment lines around
-the text:
+Restart your agent from that terminal, accept its prompt to trust the folder or the hooks,
+and tell it what to lock, for example "Lock the pricing tagline." The agent puts two
+comment lines around the text:
 
 ```ts
 /* LOCKED: pricing-copy START */
@@ -48,9 +54,11 @@ export const tagline = "Pay for what you ship.";
 /* LOCKED: pricing-copy END */
 ```
 
-Run `lock doctor` to check the setup. The
+Commit the two lines and run `lock doctor`, which checks the setup. Then ask the agent to
+change the tagline with its edit tool. The setup works when the edit is refused and the
+line stays as it was. The
 [full quick start](https://dariodaddamio.github.io/lock/#quick-start) covers the trust
-prompt of each agent, installing with cargo, and updating.
+prompt of each agent and installing with cargo.
 
 ## Documentation
 

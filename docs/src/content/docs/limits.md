@@ -7,7 +7,9 @@ what catches each one. Read it before you decide whether you need the
 [CI check and code owner review](/lock/team/).
 
 `lock` checks an agent's tool calls. The agent runs as you, on your machine, so a process
-that no tool call covers can write to any file that you can write to. These cases remain:
+that no tool call covers can write to any file that you can write to. An edit tool is
+stopped before it writes. A shell command is checked after it ran, so until then the file
+holds the changed text. These cases remain:
 
 | What changes the text | Stopped at once | Commit check | CI and review |
 | --- | --- | --- | --- |
@@ -61,14 +63,17 @@ PATH, `lock` does not notice, and that program can let every change through.
 `lock doctor` prints the path of the `lock` that your shell runs. CI downloads its own.
 
 **A push inside an agent command.** `lock` undoes the local commit after the command, but
-the pushed commit stays on the remote. A required `locks` check keeps a pull request with
-that commit from being merged. A push to a branch without such a rule, including an
-unprotected main branch, lands.
+the pushed commit stays on the remote. A
+[required `locks` check](/lock/team/#2-run-the-check-in-ci) keeps a pull request with that
+commit from being merged. A push straight to an unprotected branch lands, so
+[stop direct pushes](/lock/team/#3-require-a-review-of-each-approval) to your main branch
+as well.
 
 **A forged approval.** An approval is a plain file. `lock` deletes one that appears during
 a tool call, but a leftover process can write one, or can fake a terminal and run
-`lock approve`. The commit check and CI accept it, because it looks like yours. Only a
-code owner who reviews `.locks/` can tell the difference.
+`lock approve`. The commit check and CI accept it, because it looks like yours. The
+name in it comes from the git configuration on that machine, so it does not prove who
+approved. A code owner who reviews `.locks/` can catch it by asking the person named there.
 
 ## Allowed on purpose
 

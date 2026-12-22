@@ -36,20 +36,21 @@ src/pricing.ts :: pricing-copy
 
 ## File types
 
-| File types | How you write the markers |
-| --- | --- |
-| JavaScript, TypeScript, JSX, TSX, CSS, SCSS, Less | `/* */`, `//`, or `{/* */}` in JSX |
-| Rust, Go, Java, Kotlin, Swift, C, C++, C#, PHP, Scala, Dart, Groovy, Zig | `/* */` or `//` |
-| Markdown, HTML, SVG, XML | `<!-- -->` |
-| Vue, Svelte, Astro | `<!-- -->`, `/* */`, `//`, or `{/* */}` |
-| Python, Ruby, Perl, R, Elixir, shell, PowerShell, YAML, TOML, Terraform and other HCL, Nix | `#` |
-| SQL, Lua, Haskell, Elm | `--` |
-| MDX | `<!-- -->`, which MDX version 2 and later reject as a syntax error. Lock the whole file instead. |
-| Any other file, such as JSON, an image, or a Dockerfile | It cannot hold markers. Lock the whole file. |
+`lock` goes by the file extension, and these are all the extensions that it knows:
 
-`lock` goes by the file extension, and it does not check that a comment style is valid in
-your language. For example, `//` in a `.css` file counts as a marker for `lock` but is
-not a CSS comment.
+| Extension | How you write the markers |
+| --- | --- |
+| `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.css`, `.scss`, `.less` | `/* */`, `//`, or `{/* */}` in JSX |
+| `.rs`, `.go`, `.java`, `.kt`, `.kts`, `.swift`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.cs`, `.php`, `.scala`, `.dart`, `.groovy`, `.zig` | `/* */` or `//` |
+| `.md`, `.markdown`, `.html`, `.htm`, `.svg`, `.xml` | `<!-- -->` |
+| `.vue`, `.svelte`, `.astro` | `<!-- -->`, `/* */`, `//`, or `{/* */}` |
+| `.py`, `.rb`, `.pl`, `.r`, `.ex`, `.exs`, `.sh`, `.bash`, `.zsh`, `.ps1`, `.psm1`, `.yaml`, `.yml`, `.toml`, `.tf`, `.hcl`, `.nix` | `#` |
+| `.sql`, `.lua`, `.hs`, `.elm` | `--` |
+| `.mdx` | `<!-- -->`, which MDX version 2 and later reject as a syntax error. Lock the whole file instead. |
+| Any other file, such as `.json`, `.tfvars`, an image, or a Dockerfile | It cannot hold markers. Lock the whole file. |
+
+`lock` does not check that a comment style is valid in your language. For example, `//` in
+a `.css` file counts as a marker for `lock` but is not a CSS comment.
 
 ## Rules for markers
 
@@ -62,8 +63,12 @@ not a CSS comment.
 
 ## When a marker is broken
 
-A `START` without an `END`, a repeated id, or a region inside another one leaves `lock`
-unable to tell what is locked. Then:
+`lock` skips a line that does not match the marker syntax, such as one with a capital
+letter in its id or without `START` or `END`. A pair of such lines locks nothing and causes
+no error, so run `lock list` after you add markers and check that it prints the id.
+
+Markers that `lock` does recognize can still be broken: a `START` without an `END`, a
+repeated id, or a region inside another one. `lock` then cannot tell what is locked:
 
 - `lock` refuses every edit that an agent makes to that file with an edit tool,
   including one that would repair it. You repair the markers yourself.
@@ -72,7 +77,8 @@ unable to tell what is locked. Then:
 - A shell command can still change the file, because `lock` has no region to put back.
   If the last commit has the markers intact, the commit check still refuses the change.
 
-An agent's edit that would break a working marker is refused before it is written.
+An agent's edit that would break the markers in a file that already has a working region is
+refused before it is written.
 
 ## Lock a whole file
 

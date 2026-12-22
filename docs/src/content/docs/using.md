@@ -2,9 +2,15 @@
 title: Using lock
 ---
 
-This page covers what you do with `lock` after `lock install`: lock text, change it,
-and approve a change that an agent asks for. You make the decisions, and your agent does
-most of the writing.
+This page covers what you do after `lock install`: lock text, change it, and approve a
+change that an agent asks for.
+
+:::note[Which version this describes]
+This page follows the `main` branch. The installer downloads version 0.3.6, where the
+steps are the same and the messages look different: `lock approve` shows a shorter header
+above each diff and no list at the start, and a refused commit prints one line that starts
+with `LOCKED` for each lock.
+:::
 
 | You want to | You do this | What `lock` does |
 | --- | --- | --- |
@@ -12,7 +18,7 @@ most of the writing.
 | Let the agent change locked text | Ask for the change, and [approve it](#approve-an-agents-change) | Lets through the exact change that you approved. |
 | Change locked text yourself | Edit it, run `lock approve`, and commit | Refuses the commit until the change has an approval. |
 | Remove a lock | [Delete its markers and approve that](#remove-a-lock) | Drops the lock with the commit. |
-| Move or rename a locked file | [Move it, run `lock approve`, and commit](/lock/faq/#what-happens-when-locked-text-is-moved-or-renamed) | Counts the move as removing the text from the old path. The lock then lives at the new path. |
+| Move or rename a locked file | [Move it, run `lock approve`, and commit](/lock/faq/#what-happens-when-locked-text-is-moved-or-renamed). If the whole file is locked, change its path in `.locks/files.json` too. | Counts the move as removing the lock from the old path. Markers move with the text, but a whole-file lock covers only the path in the list. |
 
 ## Approve an agent's change
 
@@ -50,11 +56,11 @@ answer the prompt for you.
 
 ### In your terminal
 
-Run `lock approve` in your own terminal, inside the repository. It lists what waits, then
-shows each change as a card: the file, the lock with its lines and its note, who asked,
-the diff, and what a yes allows.
+Run `lock approve` inside the repository, in a separate terminal where you can type the
+answer. It lists the pending changes, then shows each one as a card: the file, the lock
+with its lines and its note, who asked, the diff, and what a yes allows.
 
-![lock approve lists what waits, shows a card with the file, the lock and its note, who asked and the diff, says what a yes allows; you press y, and the approval is recorded](/lock/approve.svg)
+![lock approve lists the pending changes, shows a card with the file, the lock and its note, who asked and the diff, says what a yes allows; you press y, and the approval is recorded](/lock/approve.svg)
 
 Under each card it asks one question. Type a key and press Enter:
 
@@ -91,20 +97,27 @@ lock: lock approve needs a person at an interactive terminal; it never runs in C
 agent could fake a terminal, and `lock` cannot tell such an approval from yours, so it
 deletes each approval that appears while an agent command runs.
 
-**When it says "Nothing to approve."** No locked text differs from the last commit, and
-no agent's edit is waiting. A change that was already committed with
-`git commit --no-verify` does not show up here either.
+**When it says "Nothing to approve."** Each pending change already has an approval, or none
+matches the lock id or path that you typed. Run `lock approve` without a name to see all
+of them. A change that was already committed with `git commit --no-verify` does not show up
+either, because `lock approve` compares with the last commit.
 [Team setup](/lock/team/#when-the-check-fails) explains how to approve that one.
 
 ## Commit the change with its approval
 
 An approval is a new file, so `git commit -a` leaves it out and the commit is refused.
-Add it first:
+Stage the changed file and its approval by name, and look at what you staged before you
+commit. That keeps other edits and other approvals out of the commit:
 
 ```sh
-git add .locks/approvals
-git commit -am "New tagline"
+git status -uall
+git add -- src/pricing.ts .locks/approvals/<approval-file>.json
+git diff --cached
+git commit -m "New tagline"
 ```
+
+Replace `<approval-file>` with the name that `git status -uall` lists. The option makes git
+list each new file, where a plain `git status` can show only the folder.
 
 Without the approval, the commit check names the lock and the command that you need:
 
@@ -118,7 +131,10 @@ Approve in your own terminal with `lock approve pricing-copy`, then commit again
 
 For a locked region, delete its two marker lines. For a file that is locked as a whole,
 delete its path from `.locks/files.json`; an agent cannot do this one, so you edit the
-file yourself. Then run `lock approve` and commit.
+file yourself. Then run `lock approve` and commit the change with its approval.
+
+You can also ask the agent to delete a region's two marker lines. `lock` treats that like
+any other edit to locked text, so you [approve that exact edit](#approve-an-agents-change).
 
 `lock approve` describes a removed region as "removes the lock and the text inside it",
 and a removed whole-file lock as "deletes the file". It uses the same words when only
@@ -138,5 +154,13 @@ by one character is refused again.
 There is one case where a new approval has no effect. If locked text goes back to a
 version that an earlier approval already led to, such as from A to B, to A, and to B
 again, the new approval gets the same file name as the committed one. `lock` reads it as
-used up and keeps refusing the commit. Delete the old file from `.locks/approvals/` in a
-commit of its own, and then approve the change again.
+used up and keeps refusing the commit. To get past that:
+
+1. Unstage your change, delete the old file from `.locks/approvals/`, and commit only that
+   deletion.
+2. Run `lock approve` again, and stage the new approval with your change.
+
+CI has its own starting point, the commit where your branch left its base branch. If that
+commit still contains the old file, CI refuses the new approval as well. In that case, get
+the deletion onto the base branch first, update your branch from it, and approve after
+that.
