@@ -7,6 +7,7 @@ fn candidates_drop_pending_text_whose_hash_does_not_match() {
     let root = std::env::temp_dir().join(format!("lock-pending-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join(".git/lock/pending")).unwrap();
+    crate::repo::git(&root, &["init", "-q"]).unwrap();
     let bad = serde_json::json!({
         "path": "a.ts", "id": "tagline", "before": hash(b"old"),
         "after": hash(b"new"), "beforeText": "old", "afterText": "forged"

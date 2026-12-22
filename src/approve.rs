@@ -799,7 +799,7 @@ pub fn run(
         );
     }
     // Only records that HEAD does not have yet count, as in the hook and the commit check.
-    let records = crate::repo::disk_approvals(root, None)?;
+    let records = crate::repo::disk_approvals(root, None, false)?;
     let mut list = Vec::new();
     let offered = match base {
         Some(reference) => committed(root, reference)?,
