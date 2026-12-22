@@ -36,7 +36,7 @@ Until a teammate installs `lock`, this is what they see:
 | Where | What happens without `lock` on the PATH |
 | --- | --- |
 | Claude Code | Each tool call is blocked, with a message that links to this project |
-| Cursor | The hook cannot start. Its entry is marked `failClosed`, which tells Cursor to block the call. |
+| Cursor | On macOS and Linux, each call is blocked with a message that links to this project. On Windows the hook fails, and the link is in the error. The entry is marked `failClosed`, which tells Cursor to block a call when its hook fails. |
 | Codex | The call runs, and the commit check or CI catches a change to locked text |
 | `git commit`, after an earlier `lock install` | The commit is refused with `lock is not installed` |
 

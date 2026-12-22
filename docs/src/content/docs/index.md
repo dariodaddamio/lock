@@ -136,8 +136,8 @@ one lock. You [commit it together with the change](/lock/using/#commit-the-chang
 
 A teammate who clones the repository gets the agent hooks with it, but still has to
 install `lock`. Until then, the hooks in Claude Code and Cursor block the agent's tool
-calls, and the one in Claude Code also says where to get `lock`. Codex does not block
-the call, so there the commit check or CI catches the change.
+calls and say where to get `lock`. Codex does not block the call, so there the commit
+check or CI catches the change.
 [Team setup](/lock/team/) covers this case.
 
 ## At a glance
