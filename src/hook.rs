@@ -1207,9 +1207,13 @@ fn proposals(
 }
 
 fn approve_hint(id: &str, path: &str) -> String {
-    let target = if id == WHOLE_FILE { path } else { id };
+    let (command, names) = if id == WHOLE_FILE {
+        crate::card::approve_command(None, &[path], cfg!(unix))
+    } else {
+        (format!("lock approve {id}"), String::new())
+    };
     format!(
-        "Nothing was written. If this change is wanted, ask the user to run `lock approve {target}` in their own terminal, then retry the same edit. Do not work around the lock."
+        "Nothing was written. If this change is wanted, ask the user to run `{command}` in their own terminal, then retry the same edit. Do not work around the lock.{names}"
     )
 }
 

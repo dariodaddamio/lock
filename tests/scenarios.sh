@@ -994,6 +994,25 @@ OROOT="$(pwd -W 2>/dev/null || pwd)"; act git pull -q
 check "an agent may pull an approved change" '[ -z "$out" ] && grep -q "say B;" app.ts && [ -z "$(git status --porcelain)" ]'
 act git checkout -q HEAD~1
 check "an agent may check out the commit before an approval" '[ -z "$out" ] && grep -q "say A;" app.ts && [ -z "$(git status --porcelain)" ]'
+pasted() {
+  line="$(printf '%s\n' "$out" | sed -n 's/^.*`\(lock approve .*\)`.*$/\1/p' | head -n 1)"
+  # shellcheck disable=SC2329
+  (lock() { for word in "$@"; do printf '[%s]' "$word"; done; }; cd "$ONCE" && eval "$line")
+}
+if [ -z "$windows" ]; then
+  for odd in 'a b.json' '$(touch pasted).json' "it's;touch pasted.json" '--all.json' '`touch pasted`&.json' 'a*.json'; do
+    fresh; git rm -q data.json; printf 'say A;\n' > "$odd"; printf '{"files":["%s"]}\n' "$odd" > .locks/files.json; save
+    git checkout -qb 'ref;touch${IFS}pasted'; echo B > "$odd"; git add -A
+    out="$("$LOCK" check --staged 2>&1)"; staged_line="$(pasted)"; save
+    out="$("$LOCK" check --base main 2>&1)"; based_line="$(pasted)"
+    git checkout -qb plain; echo C > "$odd"; save
+    out="$("$LOCK" check --base 'ref;touch${IFS}pasted' 2>&1)"; ref_line="$(pasted)"
+    dashes=; case "$odd" in -*) dashes='[--]';; esac
+    out="$staged_line $based_line $ref_line"
+    check "paste: the printed command keeps $odd in one piece" '[ "$staged_line" = "[approve]${dashes}[$odd]" ] && [ "$based_line" = "[approve][--base][main]${dashes}[$odd]" ] && [ "$ref_line" = "[approve][--base][ref;touch\${IFS}pasted]${dashes}[$odd]" ] && [ ! -e "$ONCE/pasted" ]'
+  done
+else pass=$((pass+6)); echo "ok   paste: names with shell characters (skipped on this OS)"; fi
+
 cd "$WORK" || exit 1; rm -rf "$ONCE"
 
 # On a failure, show the agent settings, which several checks depend on.

@@ -112,4 +112,26 @@ fn a_shell_command_is_named_by_its_first_line() {
         "Codex, shell command `sed -i s/a/b/ x.ts ...`"
     );
     assert_eq!(describe("Cursor", "Write", None), "Cursor, Write tool");
+
+    // The command that a person pastes is one argument per name, or leaves names out.
+    let main = Some("main");
+    assert_eq!(
+        approve_command(main, &["tag", "a/b.json"], false),
+        (
+            "lock approve --base main tag a/b.json".into(),
+            String::new()
+        )
+    );
+    assert_eq!(
+        approve_command(Some("a;b"), &["it's $x.json", "--all"], true).0,
+        "lock approve --base 'a;b' -- 'it'\\''s $x.json' --all"
+    );
+    let (command, names) = approve_command(Some("a;b"), &["it's $x.json"], false);
+    assert_eq!(command, "lock approve --base <ref>");
+    assert!(names.contains("ref: a;b"), "{names}");
+    assert!(names.contains("change: it's $x.json"), "{names}");
+    let (command, names) = approve_command(None, &["a\u{1b}[2K\nb"], true);
+    assert_eq!(command, "lock approve");
+    assert!(names.contains("change: a\\u{1b}[2K\\nb"), "{names}");
+    assert_eq!(visible("a\u{202e}b\r\nc\rd"), "a\\u{202e}b\r\nc\\u{d}d");
 }

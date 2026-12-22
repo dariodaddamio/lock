@@ -8,7 +8,7 @@
 
 use crate::regions::hash;
 use crate::repo::{epoch_seconds, git_dir, lock_state};
-use crate::{approve, card, pending, watch};
+use crate::{card, pending, watch};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,33 +51,34 @@ fn cards(asks: &[Ask], limit: usize) -> String {
     card::cards(&changes, limit)
 }
 
-fn targets(asks: &[Ask]) -> String {
+/// The command that approves these changes, and what to print after the sentence with it.
+fn approve(asks: &[Ask]) -> (String, String) {
     let mut targets: Vec<&str> = asks
         .iter()
         .map(|ask| card::approve_target(&ask.id, &ask.path))
         .collect();
     targets.dedup();
-    targets.join(" ")
+    card::approve_command(None, &targets, cfg!(unix))
 }
 
 /// What the agent and the person read after a command changed locked text and Lock put
 /// it back.
 pub fn put_back(asks: &[Ask], requester: (Option<&str>, Option<&str>)) -> String {
     let changes: Vec<card::Change> = asks.iter().map(|ask| ask.card(requester)).collect();
+    let (command, names) = approve(asks);
     format!(
-        "This command changed locked text, so Lock put it back. The command's other changes were kept.\n{}\nTo approve it, run `lock approve {}` in your own terminal.\n\n{AGENT}ask the user to approve it as above, then run the same command again. Do not work around the lock.",
-        card::cards(&changes, card::CHAT_LINES),
-        targets(asks)
+        "This command changed locked text, so Lock put it back. The command's other changes were kept.\n{}\nTo approve it, run `{command}` in your own terminal.{names}\n\n{AGENT}ask the user to approve it as above, then run the same command again. Do not work around the lock.",
+        card::cards(&changes, card::CHAT_LINES)
     )
 }
 
 /// What every host shows when an edit meets a lock and no prompt can ask the person:
 /// the card, how to approve it, and one line for the agent.
 pub fn blocked(asks: &[Ask]) -> String {
+    let (command, names) = approve(asks);
     format!(
-        "Lock stopped this edit because it changes locked text. Nothing was written.\n{}\nTo approve it, run `lock approve {}` in your own terminal.\n\n{AGENT}ask the user to approve it as above, then retry the same edit. Do not work around the lock.",
-        cards(asks, card::CHAT_LINES),
-        targets(asks)
+        "Lock stopped this edit because it changes locked text. Nothing was written.\n{}\nTo approve it, run `{command}` in your own terminal.{names}\n\n{AGENT}ask the user to approve it as above, then retry the same edit. Do not work around the lock.",
+        cards(asks, card::CHAT_LINES)
     )
 }
 
@@ -296,7 +297,7 @@ pub fn confirm(root: &Path, call: &str) -> Result<Option<String>, String> {
         }
         // Record the approval before dropping the ticket. A parallel settle must not
         // see a gap where neither the open ticket nor a disk approval protects the edit.
-        let saved = approve::record(
+        let saved = crate::approve::record(
             root,
             path,
             id,

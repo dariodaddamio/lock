@@ -128,7 +128,8 @@ fn check(args: &[String]) -> Result<i32, String> {
                 agent_says: None,
             };
             eprintln!(
-                "  {path}  {}  {}",
+                "  {}  {}  {}",
+                card::shown_path(path),
                 card::lock_name(id, None),
                 card::summary(&change)
             );
@@ -137,19 +138,22 @@ fn check(args: &[String]) -> Result<i32, String> {
                 targets.push(target);
             }
         }
-        let targets = targets.join(" ");
         match reference {
             Some(reference) => {
                 let named = git_text(&root, &["rev-parse", "--symbolic-full-name", &reference])
                     .is_ok_and(|name| name.starts_with("refs/"));
                 let reference = if named { &reference } else { &base };
+                let (command, names) = card::approve_command(Some(reference), &targets, cfg!(unix));
                 eprintln!(
-                    "The change is committed already. Approve it in your own terminal with\n`lock approve --base {reference} {targets}`, then commit the new approval."
+                    "The change is committed already. Approve it in your own terminal with\n`{command}`, then commit the new approval.{names}"
                 );
             }
-            None => eprintln!(
-                "Approve in your own terminal with `lock approve {targets}`, then commit again."
-            ),
+            None => {
+                let (command, names) = card::approve_command(None, &targets, cfg!(unix));
+                eprintln!(
+                    "Approve in your own terminal with `{command}`, then commit again.{names}"
+                );
+            }
         }
         return Ok(1);
     }
@@ -177,6 +181,8 @@ fn run(args: &[String]) -> Result<i32, String> {
                 match arg.as_str() {
                     "--reason" => reason = args.next().map(String::as_str),
                     "--base" => base = Some(args.next().ok_or("--base needs a ref")?.as_str()),
+                    // After this, every word is an id or a path, also with a dash.
+                    "--" => filters.extend(args.by_ref().cloned()),
                     option if option.starts_with("--") => {}
                     _ => filters.push(arg.clone()),
                 }
