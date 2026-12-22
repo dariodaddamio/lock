@@ -34,7 +34,8 @@ fn openers(path: &str) -> &'static [&'static str] {
         "py" | "rb" | "sh" | "bash" | "zsh" | "ps1" | "psm1" | "yaml" | "yml" | "toml" | "r"
         | "pl" | "ex" | "exs" | "nix" | "tf" | "hcl" => &["#"],
         "sql" | "lua" | "hs" | "elm" => &["--"],
-        "md" | "mdx" | "markdown" | "html" | "htm" | "svg" | "xml" => &["<!--"],
+        "md" | "markdown" | "html" | "htm" | "svg" | "xml" => &["<!--"],
+        "mdx" => &["<!--", "{/*"],
         _ => &[],
     }
 }
@@ -45,7 +46,8 @@ pub fn supports_markers(path: &str) -> bool {
 }
 
 fn is_markup(path: &str) -> bool {
-    openers(path) == ["<!--"]
+    let openers = openers(path);
+    openers.contains(&"<!--") && !openers.contains(&"//")
 }
 
 /// The note after `START` or `END` on a marker line, without the comment's closer.

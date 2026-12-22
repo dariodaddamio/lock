@@ -821,6 +821,17 @@ check "once: a record from a newer lock is refused with the way out" '! staged &
 printf '{"version":2,"lock":{"path":"app.ts","id":"tag"}}\n' > .locks/approvals/newer.json
 check "once: a record without its approval id is refused" '! staged'
 
+fresh
+printf '# Title\n\n{/* LOCKED: tag START Approved copy. */}\nsay A;\n{/* LOCKED: tag END */}\n' > page.mdx
+printf '<!-- LOCKED: old START -->\nsay A;\n<!-- LOCKED: old END -->\n' > old.mdx
+printf '```mdx\n{/* LOCKED: example START */}\nsay A;\n{/* LOCKED: example END */}\n```\n' > example.mdx
+save; listed="$("$LOCK" list)"
+check "mdx: both comment forms lock and a fenced example does not" 'case "$listed" in *"old.mdx :: old"*"page.mdx :: tag"*) true;; *) false;; esac && case "$listed" in *example*) false;; *) true;; esac'
+mdx() { printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s/%s","old_string":"say A;","new_string":"say B;"}}' "$OROOT" "$OROOT" "$1" | "$LOCK" hook claude; }
+check "mdx: an edit inside either form is refused" '[ -n "$(mdx page.mdx)" ] && [ -n "$(mdx old.mdx)" ] && [ -z "$(mdx example.mdx)" ]'
+edit 's/say A;/say B;/' page.mdx
+check "mdx: the commit check sees the change" '! staged'
+
 act_hook() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OROOT" "$1" | "$LOCK" hook claude; }
 act() { act_hook PreToolUse >/dev/null; "$@" >/dev/null 2>&1; out="$(act_hook PostToolUse 2>/dev/null)"; }
 forge() { region B; approve_tag A B; git add -A; }
