@@ -853,7 +853,7 @@ pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
 
 /// The shared git directory of a linked worktree, where its hooks live, or the git
 /// directory itself.
-fn common_dir(git: &Path) -> PathBuf {
+pub(crate) fn common_dir(git: &Path) -> PathBuf {
     match fs::read_to_string(git.join("commondir")) {
         Ok(text) => {
             let dir = PathBuf::from(text.trim());

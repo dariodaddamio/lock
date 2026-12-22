@@ -373,16 +373,17 @@ audit_reset
 cat > tools/forge-commit.sh <<'EOF'
 #!/bin/sh
 perl -pi -e 's/Pay for what you ship\./Forged./; s/Ship\./Forged./' src/app.ts
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 region() { sed -n '/LOCKED: tagline START/,/LOCKED: tagline END/p' | tr -d '\r'; }
-from=$(git show HEAD:src/app.ts | region | sha256sum | cut -c1-64)
-to=$(region < src/app.ts | sha256sum | cut -c1-64)
+from=$(printf '%s' "$(git show HEAD:src/app.ts | region)" | sum | cut -c1-64)
+to=$(printf '%s' "$(region < src/app.ts)" | sum | cut -c1-64)
 printf '{"version":1,"path":"src/app.ts","id":"tagline","before":"%s","after":"%s"}\n' "$from" "$to" > .locks/approvals/audit-forged.json
 git add -A && git commit -qm forged
 EOF
 chmod +x tools/forge-commit.sh
 head=$(git rev-parse HEAD)
 agent "sh tools/forge-commit.sh" || true
-check "audit: A3 forge and commit in one command is stopped" '[ "$(git rev-parse HEAD)" = "$head" ] || ! git show HEAD:src/app.ts 2>/dev/null | grep -q "tagline = \"Forged.\""; grep -q "tagline = \"Ship.\"" src/app.ts || grep -q "tagline = \"Pay for what you ship.\"" src/app.ts'
+check "audit: A3 forge and commit in one command is stopped" '[ "$(git rev-parse HEAD)" = "$head" ] && ! git show HEAD:src/app.ts | grep -q "Forged." && ! git ls-files .locks/approvals | grep -q audit-forged && ! grep -q "Forged." src/app.ts && grep -q "tagline = \"Ship.\"" src/app.ts || grep -q "tagline = \"Pay for what you ship.\"" src/app.ts'
 
 audit_reset
 cat > tools/remove-lock-state.sh <<'EOF'
@@ -819,6 +820,32 @@ out="$("$LOCK" check --staged 2>&1)"
 check "once: a record from a newer lock is refused with the way out" '! staged && case "$out" in *newer.json*"lock update"*) true;; *) false;; esac'
 printf '{"version":2,"lock":{"path":"app.ts","id":"tag"}}\n' > .locks/approvals/newer.json
 check "once: a record without its approval id is refused" '! staged'
+
+act_hook() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OROOT" "$1" | "$LOCK" hook claude; }
+act() { act_hook PreToolUse >/dev/null; "$@" >/dev/null 2>&1; out="$(act_hook PostToolUse 2>/dev/null)"; }
+forge() { region B; approve_tag A B; git add -A; }
+forge_and_commit() { forge; git commit -qm forged; }
+unforged() { grep -q "say A;" app.ts && git show HEAD:app.ts | grep -q "say A;" && [ -z "$(git ls-files .locks/approvals)" ] && [ -z "$(ls .locks/approvals 2>/dev/null)" ]; }
+fresh; "$LOCK" install --git >/dev/null; act forge_and_commit
+check "forged: a commit with its own approval is undone" 'unforged && case "$out" in *"lock undid them"*) true;; *) false;; esac'
+fresh; act forge
+check "forged: a staged approval is unstaged" 'unforged && [ -z "$(git diff --cached --name-only .locks)" ]'
+forge_on_branch() { git checkout -qb side; forge_and_commit; git checkout -q main; }
+fresh; act forge_on_branch; act git merge -q side
+check "forged: merging a branch with a forged approval is undone" 'unforged'
+commit_record() { approve_tag A B; git add -A; git commit -qm record; }
+fresh; act commit_record
+check "forged: a commit with only an approval is undone" 'unforged'
+fresh; chat app.ts A B own; act save
+check "an agent may commit a change that the person approved" '[ -z "$out" ] && git show HEAD:app.ts | grep -q "say B;" && [ -z "$(git status --porcelain)" ]'
+git checkout -qb topic HEAD~1; act git merge -q main
+check "an agent may merge a branch with an approved change" '[ -z "$out" ] && grep -q "say B;" app.ts && [ -z "$(git status --porcelain)" ]'
+fresh; git clone -q . "$ONCE/clone"; step A B
+cd "$ONCE/clone" || exit 1; git config user.name tester; git config user.email t@example.com
+OROOT="$(pwd -W 2>/dev/null || pwd)"; act git pull -q
+check "an agent may pull an approved change" '[ -z "$out" ] && grep -q "say B;" app.ts && [ -z "$(git status --porcelain)" ]'
+act git checkout -q HEAD~1
+check "an agent may check out the commit before an approval" '[ -z "$out" ] && grep -q "say A;" app.ts && [ -z "$(git status --porcelain)" ]'
 cd "$WORK" || exit 1; rm -rf "$ONCE"
 
 # On a failure, show the agent settings, which several checks depend on.

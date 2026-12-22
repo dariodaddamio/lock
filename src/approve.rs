@@ -443,6 +443,7 @@ pub fn record(
     );
     fs::create_dir_all(root.join(APPROVALS)).map_err(|error| error.to_string())?;
     fs::write(root.join(&file), format!("{record:#}\n")).map_err(|error| error.to_string())?;
+    pending::remember_approval(root, &approval)?;
     Ok(file)
 }
 
