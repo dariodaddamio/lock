@@ -1069,7 +1069,7 @@ check "moved: nor does an open approval count then" 'unforged'
 fresh; chat app.ts A B own; act save
 check "moved: an approved change is still committed" '[ -z "$out" ] && git show HEAD:app.ts | grep -q "say B;"'
 
-remote() { fresh; git checkout -qb topic; step A B; git checkout -q main; git clone -q "$@" "$(url)" "$ONCE/clone$ONCE_N"; git config receive.denyCurrentBranch ignore; enter "$ONCE/clone$ONCE_N"; }
+remote() { fresh; git checkout -qb topic; step A B; git checkout -q main; git clone -q -c core.autocrlf=false "$@" "$(url)" "$ONCE/clone$ONCE_N"; git config receive.denyCurrentBranch ignore; enter "$ONCE/clone$ONCE_N"; }
 remote -c core.logAllRefUpdates=false
 act forge_and_push
 check "fetched: without reflogs a push does not vouch for its approval" 'unforged && case "$out" in *logAllRefUpdates*) true;; *) false;; esac'
@@ -1104,7 +1104,7 @@ act first
 check "worktree: a first commit with a changed lock is undone" 'grep -q "say A;" app.ts && ! git rev-parse -q --verify HEAD >/dev/null'
 
 fresh; step A B; step B A; cp -R .locks/approvals "$ONCE/early"; git rm -rq .locks/approvals; save "clean up"; echo x > other.ts; save
-git clone -q --depth 2 "$(url)" "$ONCE/shallow$ONCE_N"; enter "$ONCE/shallow$ONCE_N"
+git clone -q -c core.autocrlf=false --depth 2 "$(url)" "$ONCE/shallow$ONCE_N"; enter "$ONCE/shallow$ONCE_N"
 echo y > other.ts; save
 check "shallow: a commit without a locked change passes" 'ci HEAD~1 && staged'
 git checkout -qb topic; region B; mkdir -p .locks; cp -R "$ONCE/early" .locks/approvals; git add -A
@@ -1116,7 +1116,7 @@ check "shallow: with the whole history the used approval is refused" 'refused --
 approve_tag A B; save
 check "shallow: and a new one counts" 'ci origin/main'
 fresh; git checkout -qb topic; step A B; echo z > z.ts; save; git checkout -q main; echo x > other.ts; save
-git clone -q --depth 1 --no-single-branch "$(url)" "$ONCE/shallow$ONCE_N"; enter "$ONCE/shallow$ONCE_N"; git checkout -q topic
+git clone -q -c core.autocrlf=false --depth 1 --no-single-branch "$(url)" "$ONCE/shallow$ONCE_N"; enter "$ONCE/shallow$ONCE_N"; git checkout -q topic
 check "shallow: a missing merge base says how to fetch it" 'refused --base origin/main && case "$out" in *"git fetch --unshallow"*) true;; *) false;; esac'
 git fetch -q --unshallow
 check "shallow: and passes when it is fetched" 'ci origin/main'
@@ -1200,6 +1200,49 @@ fresh; mkdir -p .locks/approvals; printf '{' > .locks/approvals/only.json; git a
 check "form: a broken approval that is already committed does not stop others" 'staged'
 fresh; rm -rf .git; git init -q -b main; enter .; mkdir -p .locks/approvals; only '{'
 check "form: the first commit is checked too" 'refused --staged'
+
+fresh; git config color.ui always; git config color.grep always; git config submodule.recurse true
+act edit 's/say A;/say B;/' app.ts
+check "again: colors and submodule settings hide no lock" 'grep -q "say A;" app.ts && [ "$("$LOCK" list | wc -l | tr -d " ")" = 2 ]'
+region B; check "again: nor for the check" 'refused'
+elsewhere() { git checkout -q --orphan elsewhere; forge_and_commit; }
+fresh; act elsewhere; act git checkout -q -- app.ts
+check "again: a commit that lock could not undo is nothing to go back to" 'grep -q "say A;" app.ts'
+act save
+check "again: nor after another command" 'grep -q "say A;" app.ts'
+act git checkout -q -f main
+check "again: and the way back to the first branch is free" '[ "$(git rev-parse --abbrev-ref HEAD)" = main ] && grep -q "say A;" app.ts && [ -z "$(git status --porcelain)" ]'
+aside() { git checkout -q --detach; forge; git commit -q --amend -m aside; }
+fresh; echo x > other.ts; save; act aside; act git checkout -q -- app.ts
+check "again: the same for a commit beside the branch" 'grep -q "say A;" app.ts'
+act sh -c 'rm -rf .git/lock; git checkout -q -- app.ts'
+check "again: also when the state of lock goes away" 'grep -q "say A;" app.ts'
+same_hook() { "$LOCK" doctor 2>/dev/null | grep -q "^PASS  The pre-commit hook runs"; }
+include() { printf '[core]\n\thooksPath = %s\n' "$ONCE/no-hooks" > "$ONCE/included"; git config include.path "$ONCE/included"; }
+fresh; "$LOCK" install --git >/dev/null; act include
+check "again: an included setting cannot move the git hooks" 'same_hook && [ -n "$out" ]'
+own_config() { git config extensions.worktreeConfig true; git config --worktree core.hooksPath "$ONCE/no-hooks"; }
+fresh; "$LOCK" install --git >/dev/null; act own_config
+check "again: nor can a setting of one worktree" 'same_hook && [ -n "$out" ]'
+filtered() { git config filter.same.clean 'git show HEAD:app.ts'; echo '*.ts filter=same' > .git/info/attributes; region B; for m in .git/lock/runs/*/manifest.json; do echo >> "$m"; done; }
+fresh; act filtered
+check "again: a filter does not hide a change from the repair" 'grep -q "say A;" app.ts'
+blocked_folder() { rm -rf .locks; echo x > .locks; region B; rm app.ts; mkdir app.ts; echo keep > app.ts/mine; }
+fresh; act blocked_folder
+check "again: a file and a folder in the way are moved aside" 'grep -q "say A;" app.ts && grep -q data.json .locks/files.json && grep -q keep app.ts.moved-by-lock-*/mine'
+fresh; approve_tag A B; mkdir -p .locks; echo '{' > .locks/approvals/broken.json; region B; act true
+check "again: a broken approval of the person does not cost them their text" 'grep -q "say B;" app.ts && [ -f .locks/approvals/broken.json ] && [ -z "$out" ]'
+fresh; chat app.ts A B own; act true; act edit 's/top/tip/' app.ts
+check "again: an approved change stays while agents work" '[ -z "$out" ] && grep -q "say B;" app.ts && grep -q "^tip" app.ts'
+if [ -z "$windows" ] && [ "$(id -u)" != 0 ]; then
+  fresh; echo secret > closed.txt; chmod 000 closed.txt
+  check "again: a file without a lock that cannot be read stops nobody" '[ -z "$(act_hook PreToolUse 2>/dev/null)" ]'
+  act_hook PostToolUse >/dev/null 2>&1; chmod 000 app.ts
+  check "again: a locked file that cannot be read stops the command and the check" '[ -n "$(act_hook PreToolUse 2>/dev/null)" ] && refused'
+  closing() { region B; chmod 000 app.ts; }
+  chmod 644 app.ts; act closing
+  check "again: closing a file does not keep the change" '[ "$(git show :app.ts)" = "$(git show HEAD:app.ts)" ] && chmod 644 app.ts && grep -q "say A;" app.ts'
+else pass=$((pass+3)); echo "ok   again: files that cannot be read (skipped for this user)"; fi
 cd "$WORK" || exit 1; rm -rf "$ONCE"
 
 # On a failure, show the agent settings, which several checks depend on.

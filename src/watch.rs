@@ -151,6 +151,34 @@ fn pre_commit_script(root: &Path) -> (String, bool) {
     (script.to_string_lossy().replace('\\', "/"), husky)
 }
 
+/// The git configuration of this repository and of this worktree.
+fn config_files(root: &Path) -> [PathBuf; 2] {
+    let dir = git_dir(root);
+    [common_dir(&dir).join("config"), dir.join("config.worktree")]
+}
+
+/// The commits that lock did not accept and could not undo, each with the last commit
+/// before it that lock accepted. No agent call may change this list.
+fn unaccepted(root: &Path) -> PathBuf {
+    git_dir(root).join("lock").join("unaccepted")
+}
+
+/// The commit that a call is judged against: HEAD, or the one that `unaccepted` has for
+/// it.
+fn accepted(root: &Path, head: Option<&str>) -> Option<String> {
+    let head = head?;
+    let list = fs::read_to_string(unaccepted(root)).unwrap_or_default();
+    match list
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(commit, _)| *commit == head)
+    {
+        Some((_, "-")) => None,
+        Some((_, trusted)) => Some(trusted.to_string()),
+        None => Some(head.to_string()),
+    }
+}
+
 fn is_pre_commit(path: &str) -> bool {
     path.ends_with("/pre-commit")
 }
@@ -414,11 +442,21 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
     }
     // The local git configuration holds core.hooksPath; the global one is an
     // external file above.
-    let config = git_dir(root).join("config");
-    let config_bytes = fs::read(&config).ok();
-    prepared
-        .sources
-        .push((config, fingerprint(config_bytes.as_deref())));
+    let mut configs = Map::new();
+    for (index, path) in config_files(root).into_iter().enumerate() {
+        let bytes = read_disk(&path)?;
+        let entry = match &bytes {
+            Some(bytes) => {
+                let name = format!("config-{index}");
+                fs::write(dir.join(&name), bytes)
+                    .map_err(|error| format!("could not copy {}: {error}", path.display()))?;
+                json!(name)
+            }
+            None => Value::Null,
+        };
+        configs.insert(path.to_string_lossy().into_owned(), entry);
+        prepared.sources.push((path, fingerprint(bytes.as_deref())));
+    }
     prepared.listed = listing(root, &state_dirs, &pre_commit)?;
     crate::trace::step("prepare: copied settings and state");
     let (local, global) = guard::hooks_paths(root);
@@ -427,6 +465,8 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "started": epoch_seconds(),
         "background": background,
         "head": head,
+        "trusted": accepted(root, head.as_deref()),
+        "configs": configs,
         "preCommit": pre_commit,
         "husky": husky,
         "files": files,
@@ -496,6 +536,7 @@ impl Prepared {
         let origin = Origin {
             head: field("head").map(str::to_string),
             branch: field("branch").map(str::to_string),
+            trusted: field("trusted").map(str::to_string),
         };
         fs::write(marker(&root, name), origin.mark(&self.seal, false))
             .map_err(|error| format!("could not write command marker: {error}"))
@@ -508,6 +549,8 @@ impl Prepared {
 struct Origin {
     head: Option<String>,
     branch: Option<String>,
+    /// The commit that the call is judged against; see `accepted`.
+    trusted: Option<String>,
 }
 
 /// The line in a mark for a snapshot that lock could not settle yet.
@@ -516,10 +559,11 @@ const UNSETTLED: &str = "unsettled";
 impl Origin {
     fn mark(&self, seal: &str, unsettled: bool) -> String {
         format!(
-            "{seal}\n{}\n{}\n{}\n",
+            "{seal}\n{}\n{}\n{}\n{}\n",
             self.head.as_deref().unwrap_or("-"),
             self.branch.as_deref().unwrap_or("-"),
-            if unsettled { UNSETTLED } else { "-" }
+            if unsettled { UNSETTLED } else { "-" },
+            self.trusted.as_deref().unwrap_or("-")
         )
     }
 
@@ -527,11 +571,12 @@ impl Origin {
     fn of(root: &Path, name: &str) -> Option<Origin> {
         let known = |text: &str| (text != "-").then(|| text.to_string());
         if let Ok(mark) = fs::read_to_string(marker(root, name))
-            && let [_, head, branch, ..] = mark.lines().collect::<Vec<_>>()[..]
+            && let [_, head, branch, _, trusted] = mark.lines().collect::<Vec<_>>()[..]
         {
             return Some(Origin {
                 head: known(head),
                 branch: known(branch),
+                trusted: known(trusted),
             });
         }
         Snapshot::load(runs(root).join(name)).map(|snapshot| snapshot.origin())
@@ -631,6 +676,11 @@ impl Snapshot {
         Origin {
             head: self.field("head").map(str::to_string),
             branch: self.field("branch").map(str::to_string),
+            // A snapshot of an older lock has no such field.
+            trusted: match self.manifest.get("trusted") {
+                Some(trusted) => trusted.as_str().map(str::to_string),
+                None => self.field("head").map(str::to_string),
+            },
         }
     }
 
@@ -1231,6 +1281,8 @@ struct HeadMove<'a> {
     snapshot: Option<&'a Snapshot>,
     old: Option<String>,
     branch: Option<String>,
+    /// The commit that HEAD is compared with: `old`, unless lock did not accept that.
+    trusted: Option<String>,
     clean: Option<bool>,
     known: Option<HashSet<String>>,
     /// Why lock could not tell something, for the person.
@@ -1244,6 +1296,7 @@ impl HeadMove<'_> {
             snapshot,
             old: origin.head,
             branch: origin.branch,
+            trusted: origin.trusted,
             clean: None,
             known: None,
             doubts: Vec::new(),
@@ -1261,7 +1314,7 @@ impl HeadMove<'_> {
         if self.known.is_none() {
             let mut known = HashSet::new();
             let (mut revs, unknown) = fetched(self.root)?;
-            revs.extend(self.old.clone());
+            revs.extend(self.trusted.clone());
             let revs: Vec<&str> = revs.iter().map(String::as_str).collect();
             let committed = committed_approvals(self.root, &revs)?;
             known.extend(committed.iter().map(Approval::print));
@@ -1349,13 +1402,13 @@ impl HeadMove<'_> {
         Ok(true)
     }
 
-    /// Whether HEAD is where it was, or moved only through commits that lock accepts.
+    /// Whether HEAD is at a commit that lock accepts, or moved only through such commits.
     /// What lock cannot tell is not clean.
     fn is_clean(&mut self) -> bool {
         if let Some(clean) = self.clean {
             return clean;
         }
-        let judged = head::head(self.root).and_then(|new| match (self.old.clone(), new) {
+        let judged = head::head(self.root).and_then(|new| match (self.trusted.clone(), new) {
             (old, new) if old == new => Ok(true),
             (Some(old), Some(new)) => self.check(&old, &new),
             (None, Some(new)) => self.check_first(&new),
@@ -1369,12 +1422,38 @@ impl HeadMove<'_> {
         clean
     }
 
+    /// Notes a commit that stays although lock does not accept it, so that a later command
+    /// cannot take its locked text or its approvals as given.
+    fn do_not_accept(&self, commit: Option<&str>) -> Result<(), String> {
+        let Some(commit) = commit else {
+            return Ok(());
+        };
+        if accepted(self.root, Some(commit)).as_deref() != Some(commit) {
+            return Ok(());
+        }
+        let file = unaccepted(self.root);
+        let mut list = fs::read_to_string(&file).unwrap_or_default();
+        list.push_str(&format!(
+            "{commit} {}\n",
+            self.trusted.as_deref().unwrap_or("-")
+        ));
+        fs::create_dir_all(git_dir(self.root).join("lock"))
+            .and_then(|_| fs::write(&file, list))
+            .map_err(|error| format!("could not note a commit: {error}"))?;
+        keep_state(self.root, &file);
+        Ok(())
+    }
+
     /// Takes HEAD back to where it was when it moved through a commit that lock does not
     /// accept. The other changes of those commits stay staged.
     fn undo(&mut self) -> Result<Option<String>, String> {
         let root = self.root;
         let new = head::head(root)?;
-        if new == self.old || self.is_clean() {
+        if self.is_clean() {
+            return Ok(None);
+        }
+        if new == self.old {
+            self.do_not_accept(new.as_deref())?;
             return Ok(None);
         }
         let now_on = head::branch(root);
@@ -1393,9 +1472,10 @@ impl HeadMove<'_> {
                         commits.lines().collect::<Vec<_>>().join(", ")
                     )
                 } else {
-                    format!(
-                        "lock: HEAD moved with locked changes; `lock check --base {old}` fails, so lock could not undo the commits.\n"
-                    )
+                    self.do_not_accept(Some(&new))?;
+                    return Ok(Some(format!(
+                        "lock: HEAD moved with locked changes; `lock check --base {old}` fails, so lock could not undo the commits. Locked text goes back to what it was before them, and agents cannot commit on top of them. The user can approve the changes with `lock approve --base {old}` and commit the approval.\n"
+                    )));
                 }
             }
             (Some(old), None, Some(branch)) if same_branch => {
@@ -1406,9 +1486,15 @@ impl HeadMove<'_> {
                 git(root, &["update-ref", "-d", &branch, &new]).map_err(cannot)?;
                 "lock: the first commit holds a locked change or an approval that no person approved, so lock undid it and kept its other changes staged.\n".to_string()
             }
-            _ => return Ok(None),
+            (_, new, _) => {
+                self.do_not_accept(new.as_deref())?;
+                return Ok(None);
+            }
         };
         self.clean = None;
+        if self.old != self.trusted {
+            self.do_not_accept(self.old.as_deref())?;
+        }
         Ok(Some(note))
     }
 
@@ -1578,6 +1664,7 @@ fn fail_closed(root: &Path, origin: Option<Origin>) -> Result<String, String> {
     let origin = match origin {
         Some(origin) => origin,
         None => Origin {
+            trusted: accepted(root, head::head(root)?.as_deref()),
             head: head::head(root)?,
             branch: head::branch(root),
         },
@@ -1702,7 +1789,7 @@ fn recover(root: &Path, origin: Origin, snapshot: Option<&Snapshot>) -> Result<S
     let base = if head.is_clean() {
         now
     } else {
-        head.old.clone()
+        head.trusted.clone()
     };
     match base {
         Some(base) => match restore_text(root, &base) {
@@ -1924,6 +2011,25 @@ fn restore_hook_files(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, S
     Ok(undone)
 }
 
+fn restore_configs(root: &Path, snapshot: &Snapshot) -> Result<(), String> {
+    let copies = snapshot.manifest.get("configs").and_then(Value::as_object);
+    for path in config_files(root) {
+        let shown = path.to_string_lossy();
+        let Some(copy) = copies.and_then(|copies| copies.get(shown.as_ref())) else {
+            continue;
+        };
+        let done = match copy.as_str() {
+            Some(name) => {
+                fs::read(snapshot.dir.join(name)).and_then(|bytes| overwrite(&path, &bytes))
+            }
+            None if path.exists() => fs::remove_file(&path),
+            None => Ok(()),
+        };
+        done.map_err(|error| format!("could not restore {shown}: {error}"))?;
+    }
+    Ok(())
+}
+
 struct Settings {
     undone: Vec<String>,
     /// Whether a change was kept for the person to apply again.
@@ -1985,7 +2091,16 @@ fn restore_settings(root: &Path, snapshot: &Snapshot) -> Result<Settings, String
         .and_then(|pair| <&[Value; 2]>::try_from(pair.as_slice()).ok())
     {
         let text = |value: &Value| value.as_str().map(str::to_string);
-        if let Some(moved) = guard::restore_hooks_paths(root, &(text(local), text(global))) {
+        let before = (text(local), text(global));
+        if let Some(moved) = guard::restore_hooks_paths(root, &before) {
+            // The value can also come from an included file or from the worktree. Then the
+            // configuration files go back as they were.
+            if guard::hooks_paths(root) != before {
+                restore_configs(root, snapshot)?;
+            }
+            if guard::hooks_paths(root) != before {
+                return Err("git still takes its hooks from another folder than before the call. Check `git config --show-origin --get-all core.hooksPath`".into());
+            }
             undone.push("core.hooksPath".into());
             husky_moved = moved.0.is_some_and(|path| path.ends_with("/_"));
         }

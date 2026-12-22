@@ -245,7 +245,8 @@ pub fn hooks_paths(root: &Path) -> HooksPaths {
                 continue;
             }
             match scope {
-                "local" => local = Some(value.to_string()),
+                // A setting of one worktree wins over the one of the repository.
+                "local" | "worktree" => local = Some(value.to_string()),
                 "global" => global = Some(value.to_string()),
                 _ => {}
             }
