@@ -10,8 +10,8 @@ use crate::card;
 use crate::pending::{self, Pending};
 use crate::regions::{decode, hash, regions};
 use crate::repo::{
-    APPROVALS, RECORD_VERSION, View, WHOLE_FILE, git_text, lock_state, split_from, utc_time,
-    violations_against,
+    APPROVALS, RECORD_VERSION, View, WHOLE_FILE, git_text, lock_state, parse_approval, split_from,
+    utc_time, violations_against,
 };
 use serde_json::json;
 use std::ffi::OsStr;
@@ -480,8 +480,10 @@ pub fn record(
         &approval[..12]
     );
     fs::create_dir_all(root.join(APPROVALS)).map_err(|error| error.to_string())?;
-    fs::write(root.join(&file), format!("{record:#}\n")).map_err(|error| error.to_string())?;
-    pending::remember_approval(root, &approval)?;
+    let text = format!("{record:#}\n");
+    let print = parse_approval(&file, text.as_bytes())?.print();
+    fs::write(root.join(&file), text).map_err(|error| error.to_string())?;
+    pending::remember_approval(root, &print)?;
     Ok(file)
 }
 

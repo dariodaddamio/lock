@@ -20,16 +20,16 @@
 use crate::ask;
 use crate::guard;
 use crate::head;
-use crate::hook::{HOOK_CONFIGS, canonical_existing, protected_dirs};
+use crate::hook::{HOOK_CONFIGS, canonical_existing, common_dir, protected_dirs};
 use crate::install::{ensure_git_hook, husky_scripts, keeps_check, up_to_check};
 use crate::pending;
 use crate::regions::{
     Guarded, decode, hash, keep_guarded, regions, splice, supports_markers, text_left,
 };
 use crate::repo::{
-    APPROVALS, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals, committed_keys,
-    disk_approvals, epoch_seconds, git, git_dir, git_text, lock_state, parse_approval,
-    parse_file_locks, unsupported_among, violations, violations_to_repair,
+    APPROVALS, Approval, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals,
+    committed_approvals, disk_approvals, epoch_seconds, git, git_dir, git_text, lock_state,
+    parse_approval, parse_file_locks, unsupported_among, violations, violations_to_repair,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -421,6 +421,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "owner": crate::owner::current(),
         "inProgress": in_progress(root),
         "index": index_state(root),
+        "branch": branch(root),
         "preCommitMode": file_mode(&root.join(&pre_commit)),
     });
     fs::write(dir.join(MANIFEST), format!("{manifest:#}\n"))
@@ -1015,6 +1016,38 @@ fn count(bytes: Option<&[u8]>, needle: &str) -> usize {
     })
 }
 
+fn fetched(root: &Path) -> Result<Vec<String>, String> {
+    let refs = git_text(
+        root,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/remotes",
+        ],
+    )?;
+    let logs = common_dir(&git_dir(root)).join("logs");
+    Ok(refs
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter_map(|(tip, name)| match fs::read_to_string(logs.join(name)) {
+            Ok(log) => log
+                .lines()
+                .rev()
+                .find(|entry| !entry.ends_with("update by push"))
+                .and_then(|entry| entry.split(' ').nth(1))
+                .filter(|commit| git(root, &["cat-file", "-e", commit]).is_ok())
+                .map(str::to_string),
+            Err(_) => Some(tip.to_string()),
+        })
+        .collect())
+}
+
+fn branch(root: &Path) -> Option<String> {
+    let head = fs::read_to_string(git_dir(root).join("HEAD")).ok()?;
+    head.strip_prefix("ref: ")
+        .map(|name| name.trim().to_string())
+}
+
 struct HeadMove<'a> {
     root: &'a Path,
     snapshot: &'a Snapshot,
@@ -1037,15 +1070,17 @@ impl HeadMove<'_> {
     fn known(&mut self) -> Result<&HashSet<String>, String> {
         if self.known.is_none() {
             let mut known = pending::remembered_approvals(self.root);
-            let mut revs = vec!["--remotes"];
-            revs.extend(self.old.as_deref());
-            known.extend(committed_keys(self.root, &revs)?);
+            let mut revs = fetched(self.root)?;
+            revs.extend(self.old.clone());
+            let revs: Vec<&str> = revs.iter().map(String::as_str).collect();
+            let committed = committed_approvals(self.root, &revs)?;
+            known.extend(committed.iter().map(Approval::print));
             for path in self.snapshot.files() {
                 if path.starts_with(&format!("{APPROVALS}/"))
                     && let Some(bytes) = self.snapshot.read(self.root, &path)?.flatten()
                     && let Ok(record) = parse_approval(&path, &bytes)
                 {
-                    known.insert(record.key);
+                    known.insert(record.print());
                 }
             }
             self.known = Some(known);
@@ -1061,7 +1096,7 @@ impl HeadMove<'_> {
         let known = self.known()?;
         Ok(added
             .into_iter()
-            .filter(|(_, key)| key.as_ref().is_none_or(|key| !known.contains(key)))
+            .filter(|(_, record)| !record.as_ref().is_some_and(|r| known.contains(&r.print())))
             .map(|(path, _)| path)
             .collect())
     }
@@ -1087,7 +1122,8 @@ impl HeadMove<'_> {
     }
 
     fn brought(&mut self, path: &str, now: Option<&[u8]>) -> bool {
-        head::head(self.root) != self.old
+        self.old.is_some()
+            && head::head(self.root) != self.old
             && as_committed(self.root, path, self.old.as_deref(), now)
             && self.is_clean()
     }
@@ -1184,6 +1220,7 @@ pub fn after(root: &Path, session: &str, command: &str) -> Result<Option<String>
 /// back. Nothing the call wrote is trusted.
 fn fail_closed(root: &Path) -> Result<String, String> {
     ask::drop_tickets(root);
+    pending::forget_approvals(root);
     let restored = recover_deleted(root)?;
     Ok(format!(
         "lock: its snapshot of this call was changed or deleted while the call ran, so lock cannot tell what the call changed. It dropped open approval prompts and put locked text that no approval covers back to the last commit{}. Do not touch lock's files in the git directory. Ask the user to run `lock check`.",
@@ -1514,7 +1551,9 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         && !judge.head.is_clean()
     {
         let ancestor = git(root, &["merge-base", "--is-ancestor", &old, &new]).is_ok();
-        if ancestor {
+        let rewritten = snapshot.field("branch").is_some()
+            && snapshot.field("branch") == branch(root).as_deref();
+        if ancestor || rewritten {
             let commits = git_text(root, &["log", "--format=%h", &format!("{old}..{new}")])
                 .unwrap_or_default();
             git(root, &["reset", "--soft", &old]).map_err(|error| {

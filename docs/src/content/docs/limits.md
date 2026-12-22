@@ -66,11 +66,12 @@ as well.
 
 **A forged approval.** An approval is a plain file. `lock` deletes one that appears during
 a tool call. If the same call also commits it, `lock` undoes the commit, unless a person
-gave that approval in this clone or it came from a remote branch. But a leftover process
-can write one, or can fake a terminal and run `lock approve`, and an agent that also fakes
-the remote branch in the git directory is not caught. The commit check and CI accept it, because it looks like yours. The
-name in it comes from the git configuration on that machine, so it does not prove who
-approved. A code owner who reviews `.locks/` can catch it by asking the person named there.
+gave that approval in this clone or it was fetched from a remote branch. But a leftover
+process can write one, or can fake a terminal and run `lock approve`. An agent that sends
+an approval through a remote branch, or fakes a remote branch in the git directory, is not
+caught either. The commit check and CI accept such an approval, because it looks like
+yours. The name in it comes from the git configuration on that machine, so it does not
+prove who approved. A code owner who reviews `.locks/` can catch it by asking the person named there.
 
 ## Allowed on purpose
 

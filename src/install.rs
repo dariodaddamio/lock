@@ -5,8 +5,8 @@
 //! Cursor runs its hooks in PowerShell on Windows and in a POSIX shell elsewhere, and one
 //! file serves both. The command for the checks before a call ends in a part that only a
 //! POSIX shell runs: it answers with the place to get lock when lock is missing. To
-//! PowerShell that part is a comment, from `<#` to `#>`, and its own error for a missing
-//! command prints the whole line, link included. A POSIX shell runs the words between the
+//! PowerShell that part is a comment, from `<#` to `#>`, so there a missing lock gives only
+//! the error of PowerShell. A POSIX shell runs the words between the
 //! backticks as a command, which is only a comment and gives nothing.
 
 use crate::repo::git_text;
@@ -278,9 +278,8 @@ pub(crate) fn up_to_check(script: &str, stops: bool) -> Option<&str> {
 /// these scripts like other files of the repository, but not the check or what runs
 /// before it.
 pub(crate) fn keeps_check(before: Option<&str>, after: Option<&str>) -> bool {
-    let checked = |script: Option<&str>| {
-        up_to_check(script.unwrap_or_default(), true).map(|kept| kept.replace('\r', ""))
-    };
+    let checked =
+        |script: Option<&str>| up_to_check(script.unwrap_or_default(), true).map(str::to_string);
     checked(before).is_none() || checked(before) == checked(after)
 }
 
