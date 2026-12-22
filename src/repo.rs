@@ -716,6 +716,13 @@ pub fn violations(root: &Path, target: &View, base: &str) -> Result<Vec<Violatio
     violations_against(root, target, base, None)
 }
 
+/// Like `violations` for the working tree and HEAD, and a broken marker in a file that
+/// has no lock in HEAD does not stop it. It is for putting locked text back, which an
+/// agent must not be able to prevent with a broken file.
+pub fn violations_to_repair(root: &Path) -> Result<Vec<Violation>, String> {
+    compare(root, &View::Worktree, "HEAD", None, true)
+}
+
 /// Like `violations`, for a branch that will be merged into `reference`. `base` is where
 /// the two split. An approval that `reference` already used does not count, unless
 /// `reference` still has the approved text: after a squash merge, the old branch would
@@ -732,6 +739,16 @@ pub fn violations_against(
     target: &View,
     base: &str,
     reference: Option<&str>,
+) -> Result<Vec<Violation>, String> {
+    compare(root, target, base, reference, false)
+}
+
+fn compare(
+    root: &Path,
+    target: &View,
+    base: &str,
+    reference: Option<&str>,
+    only_locked: bool,
 ) -> Result<Vec<Violation>, String> {
     if git(
         root,
@@ -767,6 +784,9 @@ pub fn violations_against(
     changed.sort();
     changed.dedup();
     let baseline = locks_in(root, &base_view, &changed, &base_whole)?;
+    if only_locked {
+        changed.retain(|path| baseline.keys().any(|(locked, _)| locked == path));
+    }
     let target_whole = parse_file_locks(target.read(root, FILE_LOCKS).as_deref())?;
     let current = locks_in(root, target, &changed, &target_whole)?;
     let mut problems = Vec::new();

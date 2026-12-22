@@ -23,11 +23,11 @@ use crate::head;
 use crate::hook::{HOOK_CONFIGS, canonical_existing, protected_dirs};
 use crate::install::ensure_git_hook;
 use crate::pending;
-use crate::regions::{decode, hash, regions, splice, supports_markers};
+use crate::regions::{Guarded, decode, hash, keep_guarded, regions, splice, supports_markers};
 use crate::repo::{
     APPROVALS, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals, committed_keys,
     disk_approvals, epoch_seconds, git, git_dir, git_text, lock_state, parse_approval,
-    parse_file_locks, unsupported_among, violations,
+    parse_file_locks, unsupported_among, violations, violations_to_repair,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -1088,6 +1088,10 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
+    fn returned_to_head(&mut self, path: &str, now: Option<&[u8]>) -> bool {
+        as_committed(self.root, path, self.head.old.as_deref(), now) && self.head.is_clean()
+    }
+
     fn head_state(&mut self, path: &str, id: &str) -> Option<String> {
         let root = self.root;
         let bytes = self
@@ -1164,8 +1168,8 @@ pub fn after(root: &Path, session: &str, command: &str) -> Result<Option<String>
 /// to the last commit, open in-chat tickets are dropped, and the commit hook is put
 /// back. Nothing the call wrote is trusted.
 fn fail_closed(root: &Path) -> Result<String, String> {
-    let restored = recover_deleted(root)?;
     ask::drop_tickets(root);
+    let restored = recover_deleted(root)?;
     Ok(format!(
         "lock: its snapshot of this call was changed or deleted while the call ran, so lock cannot tell what the call changed. It dropped open approval prompts and put locked text that no approval covers back to the last commit{}. Do not touch lock's files in the git directory. Ask the user to run `lock check`.",
         restored
@@ -1174,10 +1178,43 @@ fn fail_closed(root: &Path) -> Result<String, String> {
     ))
 }
 
-fn recover_deleted(root: &Path) -> Result<Option<String>, String> {
-    let problems = violations(root, &View::Worktree, "HEAD")?;
+fn restore_unreadable(root: &Path) -> Result<Vec<String>, String> {
     let mut restored = Vec::new();
+    let head = View::Commit("HEAD".into());
+    if git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_err() {
+        return Ok(restored);
+    }
+    if parse_file_locks(fs::read(root.join(FILE_LOCKS)).ok().as_deref()).is_err() {
+        put(root, FILE_LOCKS, head.read(root, FILE_LOCKS).as_deref())?;
+        restored.push(FILE_LOCKS.to_string());
+    }
+    let marked = head.marked(root)?;
+    let unreadable =
+        |path: &str, bytes: &[u8]| !bytes.contains(&0) && regions(path, &decode(bytes).0).is_err();
+    for (path, committed) in marked.iter().zip(head.read_all(root, &marked)) {
+        let now = fs::read(root.join(path)).ok();
+        let Some(committed) = committed.filter(|bytes| now.as_ref() != Some(bytes)) else {
+            continue;
+        };
+        if unreadable(path, &committed) || now.is_some_and(|now| unreadable(path, &now)) {
+            put(root, path, Some(&committed))?;
+            restored.push(format!("{path} (broken markers)"));
+        }
+    }
+    Ok(restored)
+}
+
+fn recover_deleted(root: &Path) -> Result<Option<String>, String> {
+    let mut restored = restore_unreadable(root)?;
+    let problems = violations_to_repair(root)?;
     for problem in problems {
+        if problem.before.id == WHOLE_FILE && problem.after.is_none() {
+            let list = fs::read(root.join(FILE_LOCKS)).ok();
+            let mut files = parse_file_locks(list.as_deref())?;
+            files.push(problem.before.path.clone());
+            let text = format!("{:#}\n", json!({ "files": files }));
+            put(root, FILE_LOCKS, Some(text.as_bytes()))?;
+        }
         let head = View::Commit("HEAD".into()).read(root, &problem.before.path);
         let full = root.join(&problem.before.path);
         let bytes = match (
@@ -1532,6 +1569,8 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         });
     }
 
+    let mut broken: Vec<String> = Vec::new();
+
     // Locked regions inside files.
     for path in &copied {
         if path.starts_with(".locks/") || !supports_markers(path) || whole.contains(path) {
@@ -1545,8 +1584,34 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             continue;
         }
         let (before_text, _) = decode(&before);
-        let Ok(old) = regions(path, &before_text) else {
-            continue;
+        let old = match regions(path, &before_text) {
+            Ok(old) => old,
+            Err(error) => {
+                if judge.returned_to_head(path, now.as_deref()) {
+                    continue;
+                }
+                let (bytes, kept) = match now.as_deref() {
+                    Some(now) => match keep_guarded(path, &before, now) {
+                        Guarded::Unchanged => continue,
+                        Guarded::Restored(bytes) => (bytes, true),
+                        Guarded::Unclear => (before.clone(), false),
+                    },
+                    None => (before.clone(), false),
+                };
+                put(root, path, Some(&bytes))?;
+                if now.is_none() {
+                    brought_back.push(path.clone());
+                }
+                broken.push(format!(
+                    "lock: this command changed {path}, whose lock markers are broken ({error}), so lock cannot tell which text is locked. {} Ask the user to repair the markers.",
+                    if kept {
+                        "Lock put back everything from the first marker to the last and kept the command's changes outside it."
+                    } else {
+                        "Lock put the whole file back."
+                    }
+                ));
+                continue;
+            }
         };
         if old.is_empty() {
             continue;
@@ -1622,13 +1687,14 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         let _ = git(root, &args);
     }
 
-    if undone.is_empty() && put_back.is_empty() && state_note.is_none() {
+    if undone.is_empty() && put_back.is_empty() && broken.is_empty() && state_note.is_none() {
         return Ok(head_note);
     }
     let mut lines = Vec::new();
     if !put_back.is_empty() {
         lines.push(ask::put_back(&put_back, snapshot.requester()));
     }
+    lines.extend(broken);
     if !undone.is_empty() {
         lines.push(format!(
             "lock: this command changed {}, which only a person may change, so lock put it back.{}",

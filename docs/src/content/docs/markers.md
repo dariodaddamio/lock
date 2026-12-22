@@ -74,8 +74,12 @@ repeated id, or a region inside another one. `lock` then cannot tell what is loc
   including one that would repair it. You repair the markers yourself.
 - `lock list` stops at the first broken file, and `lock doctor` prints a FAIL line that
   names it.
-- A shell command can still change the file, because `lock` has no region to put back.
-  If the last commit has the markers intact, the commit check still refuses the change.
+- When a shell command changes the file, `lock` puts back everything from the first marker
+  to the last one and keeps the changes outside it. If the last marker is a `START`, that
+  goes on to the end of the file. If the first marker is an `END`, it begins at the start of
+  the file. When the command removes the markers or deletes the file, the whole file goes
+  back. The agent is told that the markers are broken. Version 0.3.6 leaves the change.
+- A command that returns the file to the last commit, such as `git checkout`, is allowed.
 
 An agent's edit that would break the markers in a file that already has a working region is
 refused before it is written.

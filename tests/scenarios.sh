@@ -836,6 +836,29 @@ check "forged: merging a branch with a forged approval is undone" 'unforged'
 commit_record() { approve_tag A B; git add -A; git commit -qm record; }
 fresh; act commit_record
 check "forged: a commit with only an approval is undone" 'unforged'
+broken_file() { printf 'top\n/* LOCKED: tag START */\nsay %s;\n' "$1" > app.ts; }
+fresh; broken_file A; act edit 's/say A;/say B;/; s/top/tip/' app.ts
+check "broken: a command cannot change the text after an open marker" 'grep -q "say A;" app.ts && grep -q "^tip" app.ts && case "$out" in *"markers are broken"*"kept the command"*) true;; *) false;; esac'
+fresh; broken_file A; act edit 's/top/tip/' app.ts
+check "broken: a change before the first marker stays" 'grep -q "^tip" app.ts && [ -z "$out" ]'
+fresh; broken_file A; act region B
+check "broken: a command cannot repair the markers around a new text" 'grep -q "say A;" app.ts && ! grep -q "tag END" app.ts && [ -n "$out" ]'
+fresh; broken_file A; act rm app.ts
+check "broken: a deleted file comes back" 'grep -q "say A;" app.ts'
+fresh; broken_file A; act edit 's/^.*LOCKED.*\n//' app.ts
+check "broken: a command cannot take the markers out" 'grep -q "tag START" app.ts && case "$out" in *"whole file back"*) true;; *) false;; esac'
+fresh; printf 'say A;\n/* LOCKED: tag END */\nend\n' > app.ts; act edit 's/say A;/say B;/; s/^end/END/' app.ts
+check "broken: a closing marker alone guards the text before it" 'grep -q "say A;" app.ts && grep -q "^END" app.ts'
+fresh; broken_file A; act git checkout -q -- app.ts
+check "broken: a checkout back to the last commit is allowed" '[ -z "$out" ] && grep -q "tag END" app.ts'
+hide() { broken_file B; printf '/* LOCKED: other START */\n' > other.ts; git add -N other.ts; echo '{' > .locks/files.json; echo B > data.json; rm -rf .git/lock; }
+fresh; act hide
+check "broken: broken files do not stop the way back to the last commit" 'grep -q "say A;" app.ts && grep -q "say A;" data.json && grep -q data.json .locks/files.json'
+
+unlist() { list ""; echo B > data.json; rm -rf .git/lock; }
+fresh; act unlist
+check "broken: a command that drops a whole-file lock and lock's state gets the lock back" 'grep -q "say A;" data.json && grep -q data.json .locks/files.json && "$LOCK" check >/dev/null'
+
 fresh; chat app.ts A B own; act save
 check "an agent may commit a change that the person approved" '[ -z "$out" ] && git show HEAD:app.ts | grep -q "say B;" && [ -z "$(git status --porcelain)" ]'
 git checkout -qb topic HEAD~1; act git merge -q main

@@ -132,12 +132,10 @@ pub fn encode(text: &str, bytewise: bool) -> Vec<u8> {
     }
 }
 
-/// Each region as its id and its first and last row, with rows split on `\n`.
-fn spans(path: &str, rows: &[&str]) -> Result<Vec<(String, usize, usize)>, String> {
+fn markers(path: &str, rows: &[&str]) -> Vec<(usize, String, bool)> {
     let openers = openers(path);
     let markup = is_markup(path);
-    let mut found: Vec<(String, usize, usize)> = Vec::new();
-    let mut open: Option<(String, usize)> = None;
+    let mut found = Vec::new();
     let mut fenced = false;
     for (index, row) in rows.iter().enumerate() {
         let row = row.strip_suffix('\r').unwrap_or(row);
@@ -150,9 +148,18 @@ fn spans(path: &str, rows: &[&str]) -> Result<Vec<(String, usize, usize)>, Strin
                 continue;
             }
         }
-        let Some((id, start)) = marker(row, openers) else {
-            continue;
-        };
+        if let Some((id, start)) = marker(row, openers) {
+            found.push((index, id, start));
+        }
+    }
+    found
+}
+
+/// Each region as its id and its first and last row, with rows split on `\n`.
+fn spans(path: &str, rows: &[&str]) -> Result<Vec<(String, usize, usize)>, String> {
+    let mut found: Vec<(String, usize, usize)> = Vec::new();
+    let mut open: Option<(String, usize)> = None;
+    for (index, id, start) in markers(path, rows) {
         if start {
             if let Some((outer, _)) = &open {
                 return Err(format!("{path}: LOCKED {id} starts inside {outer}"));
@@ -241,6 +248,56 @@ pub fn splice(path: &str, from: &[u8], into: &[u8], ids: &[&str]) -> Option<Vec<
         text.replace_range(start..end, replacement);
     }
     Some(encode(&text, new_bytewise))
+}
+
+fn guarded(path: &str, text: &str) -> Option<(usize, usize)> {
+    let rows: Vec<&str> = text.split('\n').collect();
+    let found = markers(path, &rows);
+    let ((first, _, opens), (last, _, closed)) = (found.first()?, found.last()?);
+    let offset = |row: usize| rows[..row].iter().map(|row| row.len() + 1).sum::<usize>();
+    Some((
+        if *opens { offset(*first) } else { 0 },
+        if *closed {
+            text.len()
+        } else {
+            offset(*last) + rows[*last].len()
+        },
+    ))
+}
+
+/// What becomes of a file with broken markers that changed; see `keep_guarded`.
+pub enum Guarded {
+    /// Nothing that may be locked changed.
+    Unchanged,
+    /// The new version with the text that may be locked put back.
+    Restored(Vec<u8>),
+    /// The two cannot be told apart, so the whole file has to go back.
+    Unclear,
+}
+
+/// Compares two versions of a file whose markers were broken before the change. Which
+/// lines are locked is unknown, so everything from the first marker to the last one
+/// counts as locked, up to the end of the file when the last marker opens a region, and
+/// from its start when the first one closes a region. The text outside that is free.
+pub fn keep_guarded(path: &str, old: &[u8], new: &[u8]) -> Guarded {
+    let ((old, old_bytewise), (new, new_bytewise)) = (decode(old), decode(new));
+    let (Some((from, to)), Some((start, end))) = (guarded(path, &old), guarded(path, &new)) else {
+        return Guarded::Unclear;
+    };
+    if old_bytewise != new_bytewise {
+        return Guarded::Unclear;
+    }
+    let block = &old[from..to];
+    if hash(block.as_bytes()) == hash(&new.as_bytes()[start..end]) {
+        return Guarded::Unchanged;
+    }
+    let text = format!("{}{block}{}", &new[..start], &new[end..]);
+    match guarded(path, &text) {
+        Some((start, end)) if &text[start..end] == block => {
+            Guarded::Restored(encode(&text, new_bytewise))
+        }
+        _ => Guarded::Unclear,
+    }
 }
 
 #[cfg(test)]
