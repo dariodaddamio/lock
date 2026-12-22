@@ -8,6 +8,7 @@ WORK="$(mktemp -d)"
 # The person's own Claude Code settings must not change what the scenarios expect.
 export CLAUDE_CONFIG_DIR="$WORK/.claude-config"
 export CODEX_HOME="$WORK/.codex-home"
+unset CLAUDE_PROJECT_DIR
 cd "$WORK" || exit 1
 sha() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 edit() { perl -pi -e "$1" "$2"; }
@@ -1292,6 +1293,10 @@ if [ -z "$windows" ]; then
   check "links: so does the one of Husky" 'hook_ok && [ -n "$out" ]'
   unset XDG_CONFIG_HOME
 else pass=$((pass+10)); echo "ok   links: links and modes (skipped on this OS)"; fi
+
+outside() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OUTSIDE" "$1" | CLAUDE_PROJECT_DIR="$OROOT" "$LOCK" hook claude; }
+fresh; OUTSIDE="$(cd "$ONCE" && { pwd -W 2>/dev/null || pwd; })"; outside PreToolUse >/dev/null; forge_and_commit; out="$(outside PostToolUse 2>/dev/null)"
+check "outside: a command that starts outside the project is checked there" 'unforged && [ -n "$out" ]'
 
 # On a failure, show the agent settings, which several checks depend on.
 [ "$fail" -eq 0 ] || { echo "--- .claude/settings.json"; cat .claude/settings.json; }
