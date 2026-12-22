@@ -36,6 +36,11 @@ where the agent does not run the hooks, is not checked when it edits. Codex belo
 in three cases: it lets a call through when its hook fails, when `lock` is not installed,
 and when the hooks changed and you have not reviewed them yet.
 
+**A command that changes another repository.** `lock` checks the repository in which a
+command starts. When it starts outside every repository, `lock` checks the project of the
+agent, if the agent names it. A change to a second repository is only found by the commit
+check there.
+
 **A failed command in Codex.** Codex has no event for a failed tool call, so `lock` checks
 such a command when the agent's turn ends instead of right after it runs.
 
@@ -88,10 +93,12 @@ uncommitted edit to locked text, as it can with any other file.
 
 **A merge or rebase that you started.** While a merge or a rebase that stopped on a
 conflict before the agent's tool call is still in progress, `lock` does not undo changes
-to locked text, and the commit check judges the result. A merge that the agent starts
-itself gets no such exception, because `lock` cannot tell it apart from a faked one. If
-it stops on a conflict in locked text or in a tracked hook, `lock` puts those files back,
-the merge stays in progress, and you resolve it.
+to locked text, and the commit check judges the result. The same is true for a merge that
+an earlier agent command left in progress, because `lock` cannot tell the two apart. Hooks,
+approvals and commits get no such exception: `lock` still puts back a changed hook, removes
+an approval that no person gave, and undoes a commit with a locked change that nobody
+approved. If a merge stops on a conflict in locked text during the agent's own command,
+`lock` puts those files back, the merge stays in progress, and you resolve it.
 
 **Hooks that git updates.** When `core.hooksPath` points to a folder inside the
 repository, such as `.githooks`, the hooks in it are tracked files. A pull, checkout, or
