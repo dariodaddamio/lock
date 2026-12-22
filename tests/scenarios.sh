@@ -871,16 +871,26 @@ husky() {
   for name in pre-commit commit-msg pre-push; do printf '#!/usr/bin/env sh\n. "$(dirname "$0")/h"' > .husky/_/$name; chmod +x .husky/_/$name; done
   cat > .husky/_/h <<'SH'
 #!/usr/bin/env sh
+[ "$HUSKY" = "2" ] && set -x
 n=$(basename "$0")
 s=$(dirname "$(dirname "$0")")/$n
+
 [ ! -f "$s" ] && exit 0
+
+if [ -f "$HOME/.huskyrc" ]; then
+	echo "husky - '~/.huskyrc' is DEPRECATED, please move your code to ~/.config/husky/init.sh"
+fi
 i="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"
 [ -f "$i" ] && . "$i"
+
 [ "${HUSKY-}" = "0" ] && exit 0
+
 export PATH="node_modules/.bin:$PATH"
 sh -e "$s" "$@"
 c=$?
+
 [ $c != 0 ] && echo "husky - $n script failed (code $c)"
+[ $c = 127 ] && echo "husky - command not found in PATH=$PATH"
 exit $c
 SH
 }
@@ -994,6 +1004,51 @@ OROOT="$(pwd -W 2>/dev/null || pwd)"; act git pull -q
 check "an agent may pull an approved change" '[ -z "$out" ] && grep -q "say B;" app.ts && [ -z "$(git status --porcelain)" ]'
 act git checkout -q HEAD~1
 check "an agent may check out the commit before an approval" '[ -z "$out" ] && grep -q "say A;" app.ts && [ -z "$(git status --porcelain)" ]'
+# What lock cannot read, resolve or compare is refused or put back; it never passes.
+object() { oid="$(git rev-parse "$1")"; printf '.git/objects/%s/%s' "$(printf %s "$oid" | cut -c1-2)" "$(printf %s "$oid" | cut -c3-)"; }
+lose() { lost="$(object "$1")"; mv "$lost" "$ONCE/lost"; }
+find_again() { mkdir -p "$(dirname "$lost")"; mv "$ONCE/lost" "$lost"; }
+refused() { out="$("$LOCK" check "$@" 2>&1)" && return 1; [ "${#out}" -gt 20 ]; }
+enter() { cd "$1" || exit 1; git config user.name tester; git config user.email t@example.com; git config core.autocrlf false; git config commit.gpgsign false; OROOT="$(pwd -W 2>/dev/null || pwd)"; }
+url() { printf 'file://%s%s' "${windows:+/}" "$OROOT"; }
+
+plain_hook() { printf "$1" > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit; }
+doctor_says() { out="$("$LOCK" doctor 2>&1)"; case "$out" in *"$1"*) true;; *) false;; esac; }
+fresh; plain_hook '#!/bin/sh\necho lint\nexit 0\n'; "$LOCK" install --git >/dev/null; region B; git add -A
+check "hooks: install puts the check before an exit" 'hook_ok && ! git commit -qm no >/dev/null 2>&1 && grep -q "echo lint" .git/hooks/pre-commit'
+own_line="$(grep '# lock$' .git/hooks/pre-commit)"
+for before in 'exit 0' 'npm test' 'if false; then' 'cat <<END' 'lock() { true; }'; do
+  printf '#!/bin/sh\n%s\n%s\n' "$before" "$own_line" > .git/hooks/pre-commit
+  check "hooks: a check after '$before' is not verified" '! hook_ok && doctor_says "not verified"'
+done
+printf '#!/bin/sh\n# hook\nset -e\nlock check --staged\necho lint\n' > .git/hooks/pre-commit
+check "hooks: a check after set -e is" 'hook_ok'
+printf '#!/usr/bin/env python3\nlock check --staged\n' > .git/hooks/pre-commit; cp .git/hooks/pre-commit "$ONCE/python"
+out="$("$LOCK" install --git 2>&1)"
+check "hooks: a hook in another language is left alone and not verified" 'cmp -s .git/hooks/pre-commit "$ONCE/python" && case "$out" in *"not verified"*) true;; *) false;; esac && ! hook_ok'
+printf '#!/bin/sh -n\n%s\n' "$own_line" > .git/hooks/pre-commit
+check "hooks: nor is a shell with other options" '! hook_ok'
+if [ -z "$windows" ]; then
+  fresh; "$LOCK" install --git >/dev/null; chmod -x .git/hooks/pre-commit; hook_ok; off=$?; "$LOCK" install --git >/dev/null
+  check "hooks: a hook that git cannot start is not verified, and install repairs it" '[ $off != 0 ] && hook_ok'
+else pass=$((pass+1)); echo "ok   hooks: a hook that git cannot start (skipped on this OS)"; fi
+export XDG_CONFIG_HOME="$ONCE/config"
+fresh; husky; "$LOCK" install --git >/dev/null; hook_ok; good=$?
+for change in 's/^sh -e.*$/true/' 's/^n=.*$/exit 0/'; do
+  husky; edit "$change" .husky/_/h
+  check "hooks: a Husky wrapper changed by $change is not verified" '[ $good = 0 ] && ! hook_ok && doctor_says "npx husky"'
+done
+husky; printf '#!/usr/bin/env sh\nexit 0\n' > .husky/_/pre-commit
+check "hooks: nor is a generated hook that does not call it" '! hook_ok'
+husky; mkdir -p "$XDG_CONFIG_HOME/husky"; echo 'export HUSKY=0' > "$XDG_CONFIG_HOME/husky/init.sh"
+check "hooks: nor is Husky when it is turned off" '! hook_ok'
+rm "$XDG_CONFIG_HOME/husky/init.sh"; unset XDG_CONFIG_HOME
+fresh; "$LOCK" install >/dev/null; "$LOCK" doctor >/dev/null 2>&1; good=$?
+edit 's/lock hook claude"/lock hook claude || true"/' .claude/settings.json
+check "hooks: an agent hook that cannot block is not verified" '[ $good = 0 ] && doctor_says "FAIL  .claude/settings.json"'
+"$LOCK" install >/dev/null; edit 's/^\{/{ "disableAllHooks": true,/ if $. == 1' .claude/settings.json
+check "hooks: nor are agent hooks that are turned off" 'doctor_says "FAIL  .claude/settings.json"'
+
 pasted() {
   line="$(printf '%s\n' "$out" | sed -n 's/^.*`\(lock approve .*\)`.*$/\1/p' | head -n 1)"
   # shellcheck disable=SC2329
