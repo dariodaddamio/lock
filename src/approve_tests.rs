@@ -46,6 +46,7 @@ fn item(path: &str, id: &str, pending: bool, after: Option<&str>) -> Candidate {
         lines: (id != WHOLE_FILE).then_some((12, 14)),
         setting: None,
         note: "Approved launch copy".into(),
+        place: WORKTREE,
     }
 }
 
@@ -364,5 +365,47 @@ fn a_kept_settings_change_is_offered_and_a_yes_writes_it_back() {
     apply_setting(&root, setting.setting.as_ref().unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(&config).unwrap(), after);
     assert!(pending::settings(&root).is_empty());
+
+    let git = |args: &[&str]| crate::repo::git_text(&root, args).unwrap();
+    let region = |text: &str| {
+        let body = format!("/* LOCKED: tag START */\n{text}\n/* LOCKED: tag END */\n");
+        std::fs::write(root.join("app.ts"), body).unwrap();
+    };
+    git(&["config", "user.name", "tester"]);
+    git(&["config", "user.email", "t@example.com"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    region("A");
+    git(&["add", "app.ts"]);
+    git(&["commit", "-qm", "start", "--no-verify"]);
+    region("B");
+    git(&["add", "app.ts"]);
+    region("A");
+    let staged = candidates(&root).unwrap();
+    assert_eq!(staged.len(), 1, "a staged change is offered");
+    assert!(staged[0].asked_by().contains("staged files"));
+    git(&["commit", "-qm", "skipped", "--no-verify"]);
+    git(&["checkout", "-q", "--", "app.ts"]);
+    assert!(candidates(&root).unwrap().is_empty());
+    let found = committed(&root, "HEAD~1").unwrap();
+    assert_eq!(found.len(), 1, "a committed change is offered with --base");
+    let real = Real {
+        root: &root,
+        reason: "",
+        color: false,
+    };
+    assert_eq!(
+        (real.diff(&found[0]).added, real.diff(&found[0]).removed),
+        (1, 1)
+    );
+    let mut out = Vec::new();
+    review(&found, &mut Cursor::new("y\n"), &mut out, &real).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.contains("Next: commit its new approval record"),
+        "{out}"
+    );
+    git(&["add", "app.ts", APPROVALS]);
+    git(&["commit", "-qm", "record", "--no-verify"]);
+    assert!(committed(&root, "HEAD~2").unwrap().is_empty());
     let _ = std::fs::remove_dir_all(root);
 }

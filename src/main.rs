@@ -4,7 +4,7 @@
 //!   lock hook claude|codex|cursor                 the agent hook; reads one tool call on stdin
 //!   lock check [--staged | --base <ref>]
 //!                                             verify locks against git
-//!   lock approve [<id>|<path>...] [--reason <text>]
+//!   lock approve [<id>|<path>...] [--reason <text>] [--base <ref>]
 //!                                             review and approve changes (terminal only)
 //!   lock list                                 print every lock in the working tree
 //!   lock install [--git] [--claude] [--codex] [--cursor]
@@ -42,8 +42,9 @@ Usage: lock <command>
 Commands:
   install [--git] [--claude] [--codex] [--cursor]
                 Add the agent hooks and the commit check to this clone
-  approve [<id> or <path>...] [--reason <text>]
-                Review the changes that lock blocked, and approve the ones you want
+  approve [<id> or <path>...] [--reason <text>] [--base <ref>]
+                Review the changes that lock blocked, and approve the ones you want.
+                With --base, review the changes that were committed since that ref
   list          Show each lock in the working tree
   check [--staged | --base <ref>]
                 Compare the locks with HEAD, the staged changes, or a base branch
@@ -75,7 +76,7 @@ fn check(args: &[String]) -> Result<i32, String> {
     let (view, base, label) = match base_ref {
         Some(None) => return Err("--base needs a ref".into()),
         Some(Some(reference)) => {
-            let base = git_text(&root, &["merge-base", &reference, "HEAD"])?;
+            let base = repo::split_from(&root, &reference)?;
             let label = format!("merge base {}", &base[..base.len().min(12)]);
             (View::Commit("HEAD".into()), base, label)
         }
@@ -136,10 +137,20 @@ fn check(args: &[String]) -> Result<i32, String> {
                 targets.push(target);
             }
         }
-        eprintln!(
-            "Approve in your own terminal with `lock approve {}`, then commit again.",
-            targets.join(" ")
-        );
+        let targets = targets.join(" ");
+        match reference {
+            Some(reference) => {
+                let named = git_text(&root, &["rev-parse", "--symbolic-full-name", &reference])
+                    .is_ok_and(|name| name.starts_with("refs/"));
+                let reference = if named { &reference } else { &base };
+                eprintln!(
+                    "The change is committed already. Approve it in your own terminal with\n`lock approve --base {reference} {targets}`, then commit the new approval."
+                );
+            }
+            None => eprintln!(
+                "Approve in your own terminal with `lock approve {targets}`, then commit again."
+            ),
+        }
         return Ok(1);
     }
     println!("lock: no locked text changed since {label} without an approval.");
@@ -160,17 +171,17 @@ fn run(args: &[String]) -> Result<i32, String> {
         },
         Some("check") => check(rest),
         Some("approve") => {
-            let at = rest.iter().position(|arg| arg == "--reason");
-            let reason = at.and_then(|at| rest.get(at + 1)).map(String::as_str);
-            let filters: Vec<String> = rest
-                .iter()
-                .enumerate()
-                .filter(|(index, arg)| {
-                    !arg.starts_with("--") && at.is_none_or(|at| *index != at + 1)
-                })
-                .map(|(_, arg)| arg.clone())
-                .collect();
-            approve::run(&root()?, &filters, reason)
+            let (mut filters, mut reason, mut base) = (Vec::new(), None, None);
+            let mut args = rest.iter();
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--reason" => reason = args.next().map(String::as_str),
+                    "--base" => base = Some(args.next().ok_or("--base needs a ref")?.as_str()),
+                    option if option.starts_with("--") => {}
+                    _ => filters.push(arg.clone()),
+                }
+            }
+            approve::run(&root()?, &filters, reason, base)
         }
         Some("list") => {
             for (path, id) in inventory(&root()?, &View::Worktree)?.into_keys() {

@@ -100,8 +100,9 @@ deletes each approval that appears while an agent command runs.
 **When it says "Nothing to approve."** Each pending change already has an approval, or none
 matches the lock id or path that you typed. Run `lock approve` without a name to see all
 of them. A change that was already committed with `git commit --no-verify` does not show up
-either, because `lock approve` compares with the last commit.
-[Team setup](/lock/team/#when-the-check-fails) explains how to approve that one.
+either, because `lock approve` compares with the last commit. Run
+`lock approve --base origin/main` for that one, with the branch that you want to merge into.
+[Team setup](/lock/team/#when-the-check-fails) has the steps.
 
 ## Commit the change with its approval
 
