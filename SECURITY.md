@@ -10,8 +10,8 @@ approval. Any way around that is a security issue, so we want to hear about it.
 - A way for an agent to remove or turn off the hooks without `lock` undoing it.
 - A way to make Claude Code's approval prompt approve a change without a person.
 
-The cases that the README lists under Limits are known, so they are not reports,
-but ideas to close them are welcome as issues.
+The cases on the [Limits page](https://dariodaddamio.github.io/lock/limits/) are known, so
+they are not reports, but ideas to close them are welcome as issues.
 
 ## How to report
 
