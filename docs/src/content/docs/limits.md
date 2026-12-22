@@ -88,23 +88,28 @@ the merge stays in progress, and you resolve it.
 **Hooks that git updates.** When `core.hooksPath` points to a folder inside the
 repository, such as `.githooks`, the hooks in it are tracked files. A pull, checkout, or
 merge that leaves a hook exactly as the new `HEAD` has it is kept. The pre-commit hook may
-change this way too, as long as it keeps every line that ends in `# lock`. Any other
+change this way too, as long as it keeps the lock check. Any other
 change to the hooks folder is undone. So an agent that commits a changed hook with
 `--no-verify` keeps that change. You see it in the pull request, and CI still checks the
 locked text.
 
 ## Tools that conflict with lock
 
-**Husky 9.** Husky generates its hooks in `.husky/_` and points `core.hooksPath` there.
-This has two effects:
+**Husky 9.** Husky generates its hooks in `.husky/_`, points `core.hooksPath` there, and
+runs the scripts that you write in `.husky`. `lock install` adds its check as the first
+command of `.husky/pre-commit`. Commit that file. If you put `lock check --staged` there
+yourself, `lock install` and `lock doctor` accept it. Version 0.3.6 does neither, and
+writes to a file that Husky replaces.
 
-- `lock install` adds its line to `.husky/_/pre-commit`, and Husky removes it the next
-  time it generates that folder. Put `lock check --staged` in `.husky/pre-commit` instead,
-  which Husky keeps. `lock doctor` then still prints a FAIL for the pre-commit hook,
-  because it looks for its own line in `.husky/_`, although commits are checked.
-- `lock` cannot tell Husky's setup from an agent that moves the hooks. When an agent runs
-  `npm install` and Husky sets `core.hooksPath` or changes the files in that folder,
-  `lock` undoes it. Run that setup yourself.
+- Run `npx husky`, or the install command of your package manager, once yourself in each
+  clone. `lock` cannot tell this first setup from an agent that moves the hooks, so it
+  undoes the setup when an agent runs it. After that, an agent can install packages.
+- When a new version of Husky generates different files, run that installation yourself too.
+- An agent can edit the scripts in `.husky`, but in `pre-commit` it cannot change the check
+  or anything before it. It cannot change `~/.config/husky/init.sh` either, because
+  `HUSKY=0` in that file turns all hooks off.
+- Husky looks for commands in `node_modules/.bin` first. A package that installs a command
+  named `lock` there replaces `lock` in the commit check. CI is not affected.
 
 **Claude Code hooks that answer prompts.** A `PermissionRequest` hook could answer Claude
 Code's edit prompt without you. When `lock` finds one in your Claude Code settings or

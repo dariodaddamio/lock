@@ -3,7 +3,9 @@
 //! file: the canary replays an edit in memory, the way the agent hook does.
 
 use crate::hook::{self, Host, Outcome};
-use crate::install::{AGENT_FILES, git_hook_line, git_hooks_dir, mentions_lock};
+use crate::install::{
+    AGENT_FILES, commit_script, git_hooks_dir, husky_scripts, mentions_lock, up_to_check,
+};
 use crate::repo::{View, WHOLE_FILE, git_text, inventory};
 use crate::{pending, repo};
 use serde_json::{Value, json};
@@ -142,19 +144,27 @@ fn commit_hook_check(root: &Path) -> Check {
     let Ok(dir) = git_hooks_dir(root) else {
         return missing();
     };
-    let Ok(text) = fs::read_to_string(dir.join("pre-commit")) else {
+    let husky = husky_scripts(&dir).is_some();
+    let Ok(text) = fs::read_to_string(commit_script(&dir)) else {
         return missing();
     };
-    if text.lines().any(|line| line == git_hook_line()) {
-        Check::pass("The pre-commit hook runs the lock check")
-    } else if text.lines().any(|line| line.ends_with("# lock")) {
-        Check::warn(
-            "The pre-commit hook is from an older lock",
-            "Run `lock install --git` to update it.",
-        )
-    } else {
-        missing()
+    if up_to_check(&text, husky).is_none() {
+        return if text.lines().any(|line| line.ends_with("# lock")) {
+            Check::warn(
+                "The pre-commit hook is from an older lock",
+                "Run `lock install --git` to update it.",
+            )
+        } else {
+            missing()
+        };
     }
+    if husky && !(dir.join("pre-commit").is_file() && dir.join("h").is_file()) {
+        return Check::fail(
+            "Husky's own files are missing, so git runs no pre-commit hook",
+            "Run `npx husky`, or the install command of your package manager.",
+        );
+    }
+    Check::pass("The pre-commit hook runs the lock check")
 }
 
 /// The events that each agent's hook file must run lock for.

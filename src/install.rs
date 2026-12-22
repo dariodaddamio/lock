@@ -214,29 +214,122 @@ pub(crate) fn git_hook_line() -> String {
     )
 }
 
+/// The script that git ends up running before a commit. Husky 9 fills its folder `_` with
+/// generated hooks that call the script of the same name one folder up. That script is the
+/// one people write and commit, and the generated files are Husky's own.
+pub(crate) fn commit_script(hooks: &Path) -> PathBuf {
+    husky_scripts(hooks).unwrap_or(hooks).join("pre-commit")
+}
+
+/// The folder with the scripts of Husky 9, when `hooks` is the one that it generates.
+pub(crate) fn husky_scripts(hooks: &Path) -> Option<&Path> {
+    let scripts = hooks.parent()?;
+    let named = |path: &Path, name: &str| path.file_name().is_some_and(|found| found == name);
+    (named(hooks, "_") && (hooks.join("h").is_file() || named(scripts, ".husky")))
+        .then_some(scripts)
+}
+
+/// The beginning of a commit script up to the line that runs the lock check, or `None`
+/// when no line does so in a way that stops the commit. What comes after that line cannot
+/// take the check away. `stops` says that the script runs under `sh -e`, as Husky does it,
+/// where a command that fails ends the script.
+pub(crate) fn up_to_check(script: &str, stops: bool) -> Option<&str> {
+    let own = git_hook_line();
+    let idle = |line: &str| line.trim().is_empty() || line.trim_start().starts_with('#');
+    let mut end = 0;
+    for line in script.split_inclusive('\n') {
+        end += line.len();
+        let command = line.trim().split(" #").next().unwrap_or_default();
+        let (check, otherwise) = match command.split_once("||") {
+            Some((check, otherwise)) => (check, Some(otherwise.trim())),
+            None => (command, None),
+        };
+        let blocks = match otherwise {
+            None => stops || script[end..].lines().all(idle),
+            Some(exit) => matches!(exit, "exit" | "exit 1" | "exit $?" | "exit \"$?\""),
+        };
+        if line.trim_end() == own || (check.trim() == "lock check --staged" && blocks) {
+            return Some(&script[..end]);
+        }
+    }
+    None
+}
+
+/// Whether a change to a Husky script leaves the lock check as it is. Agents may edit
+/// these scripts like other files of the repository, but not the check or what runs
+/// before it.
+pub(crate) fn keeps_check(before: Option<&str>, after: Option<&str>) -> bool {
+    let checked = |script: Option<&str>| {
+        up_to_check(script.unwrap_or_default(), true).map(|kept| kept.replace('\r', ""))
+    };
+    checked(before).is_none() || checked(before) == checked(after)
+}
+
 pub(crate) fn ensure_git_hook(root: &Path) -> Result<String, String> {
     let dir = git_hooks_dir(root)?;
-    let hook = dir.join("pre-commit");
-    let current = fs::read_to_string(&hook).unwrap_or_else(|_| "#!/bin/sh\n".into());
+    let husky = husky_scripts(&dir).is_some();
+    let hook = commit_script(&dir);
+    if husky {
+        remove_lock_lines(&dir.join("pre-commit"))?;
+    }
+    let start = if husky { "" } else { "#!/bin/sh\n" };
+    let current = fs::read_to_string(&hook).unwrap_or_else(|_| start.into());
     let line = git_hook_line();
-    if current.lines().any(|existing| existing == line) {
+    let ours = |existing: &str| existing.ends_with("# lock");
+    if current.lines().any(|existing| existing == line)
+        || (!current.lines().any(ours) && up_to_check(&current, husky).is_some())
+    {
         return Ok("The pre-commit hook already runs the lock check.".into());
     }
     // An older lock line is replaced, so the hook always runs the current check.
-    let current = current
-        .lines()
-        .filter(|existing| !existing.ends_with("# lock"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    fs::write(&hook, format!("{}\n{line}\n", current.trim_end()))
-        .map_err(|error| error.to_string())?;
+    let kept: Vec<&str> = current.lines().filter(|existing| !ours(existing)).collect();
+    let text = if husky {
+        let first = kept.iter().take_while(|row| row.starts_with('#')).count();
+        [&kept[..first], &[line.as_str()], &kept[first..]]
+            .concat()
+            .join("\n")
+    } else {
+        format!("{}\n{line}", kept.join("\n").trim_end())
+    };
+    fs::create_dir_all(hook.parent().unwrap_or(&dir)).map_err(|error| error.to_string())?;
+    fs::write(&hook, format!("{text}\n")).map_err(|error| error.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&hook, fs::Permissions::from_mode(0o755));
     }
-    Ok(format!("Added the lock check to {}.", shown(root, &hook)))
+    Ok(format!(
+        "Added the lock check to {}.{}",
+        shown(root, &hook),
+        if husky {
+            " Commit this file, and every clone that runs Husky gets the check."
+        } else {
+            ""
+        }
+    ))
+}
+
+fn remove_lock_lines(hook: &Path) -> Result<bool, String> {
+    let Ok(current) = fs::read_to_string(hook) else {
+        return Ok(false);
+    };
+    let kept: Vec<&str> = current
+        .lines()
+        .filter(|line| !line.ends_with("# lock"))
+        .collect();
+    if kept.len() == current.lines().count() {
+        return Ok(false);
+    }
+    if kept
+        .iter()
+        .all(|line| line.trim().is_empty() || line.starts_with("#!"))
+    {
+        fs::remove_file(hook)
+    } else {
+        fs::write(hook, format!("{}\n", kept.join("\n")))
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 /// Takes the lock entries out of one agent's hook settings. A file that held nothing
@@ -280,34 +373,21 @@ fn remove_agent_hooks(root: &Path, file: &str) -> Result<Option<String>, String>
     Ok(Some(format!("Removed the lock hook from {file}.")))
 }
 
-fn remove_git_hook(root: &Path) -> Result<Option<String>, String> {
-    let dir = match git_text(root, &["config", "core.hooksPath"]) {
-        Ok(custom) if !custom.is_empty() => root.join(custom),
-        _ => root.join(git_text(root, &["rev-parse", "--git-path", "hooks"])?),
-    };
-    let hook = dir.join("pre-commit");
-    let Ok(current) = fs::read_to_string(&hook) else {
-        return Ok(None);
-    };
-    let kept: Vec<&str> = current
-        .lines()
-        .filter(|line| !line.ends_with("# lock"))
-        .collect();
-    if kept.len() == current.lines().count() {
-        return Ok(None);
+fn remove_git_hook(root: &Path) -> Result<Vec<String>, String> {
+    let dir = git_hooks_dir(root)?;
+    let mut done = Vec::new();
+    let mut hooks = vec![commit_script(&dir), dir.join("pre-commit")];
+    hooks.dedup();
+    for hook in hooks {
+        if remove_lock_lines(&hook)? {
+            done.push(if hook.exists() {
+                format!("Removed the lock check from {}.", shown(root, &hook))
+            } else {
+                format!("Removed {}.", shown(root, &hook))
+            });
+        }
     }
-    if kept
-        .iter()
-        .all(|line| line.trim().is_empty() || line.starts_with("#!"))
-    {
-        fs::remove_file(&hook).map_err(|error| error.to_string())?;
-        return Ok(Some(format!("Removed {}.", shown(root, &hook))));
-    }
-    fs::write(&hook, format!("{}\n", kept.join("\n"))).map_err(|error| error.to_string())?;
-    Ok(Some(format!(
-        "Removed the lock check from {}.",
-        shown(root, &hook)
-    )))
+    Ok(done)
 }
 
 /// `lock uninstall`: takes every hook that `lock install` added out of this clone. Lock
