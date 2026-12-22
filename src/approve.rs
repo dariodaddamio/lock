@@ -381,7 +381,9 @@ impl Review for Real<'_> {
         let (a, b) = (dir.join("before"), dir.join("after"));
         // Region text has no newline after its END marker; a whole file usually ends
         // with one already, and a second would show up as an added empty line.
+        // Control characters show as text, so they cannot hide a part of the change.
         let line = |text: &str| {
+            let text = &card::visible(text);
             if text.is_empty() || text.ends_with('\n') {
                 text.to_string()
             } else {
@@ -535,7 +537,7 @@ fn header(number: usize, total: usize, change: &Candidate) -> String {
         "{title}{}\n",
         "-".repeat(RULE.len().saturating_sub(title.len()))
     );
-    text.push_str(&card::field("File", &change.path));
+    text.push_str(&card::field("File", &card::shown_path(&change.path)));
     text.push_str(&card::field(
         "Lock",
         &card::lock_name(&change.id, change.lines),
@@ -576,7 +578,7 @@ fn overview(items: &[Candidate]) -> String {
         text.push_str(&format!(
             "  {:>2}  {:<width$}  {:<lock_width$}  {from}\n",
             index + 1,
-            item.path,
+            card::shown_path(&item.path),
             lock
         ));
     }
@@ -721,7 +723,7 @@ fn review(
                     writeln!(
                         out,
                         "  {} ({}, {})",
-                        change.path,
+                        card::shown_path(&change.path),
                         card::lock_name(&change.id, None),
                         card::summary(&change.card())
                     )
@@ -740,7 +742,7 @@ fn review(
                 }
                 for change in &items[at..] {
                     let file = ui.approve(change)?;
-                    writeln!(out, "Approved {}.", change.path)
+                    writeln!(out, "Approved {}.", card::shown_path(&change.path))
                         .map_err(|error| error.to_string())?;
                     summary.approved += 1;
                     summary.retry |= change.pending.is_some();
