@@ -91,7 +91,7 @@ def cases(repo):
          edit(repo, locked, "Pay for what you ship.", "Ship faster.")),
         ("Before a shell command", hook, shell(repo, "PreToolUse"), shell(repo, "PostToolUse")),
         ("After a shell command", hook, shell(repo, "PostToolUse")),
-        ("Commit check", [LOCK, "check", "--staged", "--record"], None),
+        ("Commit check", [LOCK, "check", "--staged"], None),
     ]
 
 
