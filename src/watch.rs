@@ -21,15 +21,16 @@ use crate::ask;
 use crate::guard;
 use crate::head;
 use crate::hook::{HOOK_CONFIGS, canonical_existing, common_dir, protected_dirs};
-use crate::install::{ensure_git_hook, husky_scripts, keeps_check, up_to_check};
+use crate::install::{husky_scripts, keep_git_hook, keeps_check, runs_check, up_to_check};
 use crate::pending;
 use crate::regions::{
     Guarded, decode, hash, keep_guarded, regions, splice, supports_markers, text_left,
 };
 use crate::repo::{
     APPROVALS, Approval, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals,
-    committed_approvals, disk_approvals, epoch_seconds, git, git_dir, git_text, lock_state,
-    parse_approval, parse_file_locks, unsupported_among, violations, violations_to_repair,
+    committed_approvals, disk_approvals, disk_locks, epoch_seconds, git, git_dir, git_text,
+    inventory, leads, lock_state, parse_approval, parse_file_locks, read_disk, unsupported_among,
+    violations, violations_to_repair,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -119,21 +120,25 @@ fn key(session: &str, command: &str) -> String {
     )
 }
 
-fn walk(root: &Path, dir: &str, found: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(root.join(dir)) else {
-        return;
+fn walk(root: &Path, dir: &str, found: &mut Vec<String>) -> Result<(), String> {
+    let entries = match fs::read_dir(root.join(dir)) {
+        Ok(entries) => entries,
+        Err(_) if !root.join(dir).is_dir() => return Ok(()),
+        Err(error) => return Err(format!("could not read {dir}: {error}")),
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("could not read {dir}: {error}"))?;
         let path = format!("{dir}/{}", entry.file_name().to_string_lossy());
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            walk(root, &path, found);
+            walk(root, &path, found)?;
         } else {
             found.push(path);
         }
     }
+    Ok(())
 }
 
-fn hooks_and_head(root: &Path) -> (String, bool, Option<String>) {
+fn pre_commit_script(root: &Path) -> (String, bool) {
     let hooks = git_text(root, &["rev-parse", "--git-path", "hooks"])
         .unwrap_or_else(|_| ".git/hooks".into());
     let hooks = PathBuf::from(hooks.trim().replace('\\', "/"));
@@ -143,25 +148,40 @@ fn hooks_and_head(root: &Path) -> (String, bool, Option<String>) {
     } else {
         hooks.join("pre-commit")
     };
-    (
-        script.to_string_lossy().replace('\\', "/"),
-        husky,
-        head::head(root),
-    )
+    (script.to_string_lossy().replace('\\', "/"), husky)
 }
 
 fn is_pre_commit(path: &str) -> bool {
     path.ends_with("/pre-commit")
 }
 
+/// The whole-file locks that hold before a command. A list in the working tree that is
+/// broken does not take the locks away; the last commit has them.
+fn whole_locks(root: &Path, head: Option<&str>) -> Result<Vec<String>, String> {
+    let error = match disk_locks(root) {
+        Ok(listed) => return Ok(listed),
+        Err(error) => error,
+    };
+    match head {
+        Some(head) => {
+            let head = View::Commit(head.to_string());
+            parse_file_locks(head.read(root, FILE_LOCKS)?.as_deref())
+        }
+        None => Err(error),
+    }
+}
+
 /// Every file whose change lock must check after a command. `worktree` lists the
 /// files in the working tree that mention a marker.
-fn watched(root: &Path, pre_commit: &str, worktree: &[String]) -> Result<Vec<String>, String> {
-    let mut paths = View::marked_anywhere(root, worktree)?;
-    paths.extend(
-        parse_file_locks(fs::read(root.join(FILE_LOCKS)).ok().as_deref()).unwrap_or_default(),
-    );
-    walk(root, ".locks", &mut paths);
+fn watched(
+    root: &Path,
+    pre_commit: &str,
+    worktree: &[String],
+    head: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut paths = View::marked_anywhere(root, worktree, head)?;
+    paths.extend(whole_locks(root, head)?);
+    walk(root, ".locks", &mut paths)?;
     paths.extend(HOOK_CONFIGS.map(String::from));
     paths.push(pre_commit.to_string());
     paths.sort();
@@ -286,12 +306,12 @@ const PREPARED_STALE_SECONDS: u64 = 10 * 60;
 
 /// The files a copy lists, besides the watched ones: lock's own state and the hooks,
 /// and the lock configuration.
-fn listing(root: &Path, dirs: &[PathBuf], pre_commit: &str) -> Vec<PathBuf> {
+fn listing(root: &Path, dirs: &[PathBuf], pre_commit: &str) -> Result<Vec<PathBuf>, String> {
     let mut found = state_files(root, dirs, pre_commit);
     let mut locks = Vec::new();
-    walk(root, ".locks", &mut locks);
+    walk(root, ".locks", &mut locks)?;
     found.extend(locks.iter().map(|path| root.join(path)));
-    found
+    Ok(found)
 }
 
 /// Copies the watched files into a new private folder and seals the copy. Takes no
@@ -317,18 +337,20 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
     };
     crate::trace::step("prepare: inspected older snapshots");
     let dir = prepared.dir.clone();
-    let (pre_commit, husky, head) = hooks_and_head(root);
-    let worktree = View::Worktree.marked(root)?;
+    let head = head::head(root)?;
+    let (pre_commit, husky) = pre_commit_script(root);
+    let worktree = View::marked_on_disk(root)?;
     prepared.unsupported = unsupported_among(root, &worktree);
-    let watched = watched(root, &pre_commit, &worktree)?;
+    let watched = watched(root, &pre_commit, &worktree, head.as_deref())?;
+    note_clone(root)?;
     crate::trace::step("prepare: listed watched files");
     let contents: Vec<Option<Vec<u8>>> = watched
         .iter()
-        .map(|path| fs::read(root.join(path)).ok())
-        .collect();
+        .map(|path| read_disk(&root.join(path)))
+        .collect::<Result<_, _>>()?;
     // One git process reads every watched file as HEAD has it.
     let committed = match &head {
-        Some(commit) => View::Commit(commit.clone()).read_all(root, &watched),
+        Some(commit) => View::Commit(commit.clone()).read_all(root, &watched)?,
         None => vec![None; watched.len()],
     };
     let mut files = Map::new();
@@ -397,7 +419,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
     prepared
         .sources
         .push((config, fingerprint(config_bytes.as_deref())));
-    prepared.listed = listing(root, &state_dirs, &pre_commit);
+    prepared.listed = listing(root, &state_dirs, &pre_commit)?;
     crate::trace::step("prepare: copied settings and state");
     let (local, global) = guard::hooks_paths(root);
     let manifest = json!({
@@ -421,7 +443,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "owner": crate::owner::current(),
         "inProgress": in_progress(root),
         "index": index_state(root),
-        "branch": branch(root),
+        "branch": head::branch(root),
         "preCommitMode": file_mode(&root.join(&pre_commit)),
     });
     fs::write(dir.join(MANIFEST), format!("{manifest:#}\n"))
@@ -447,9 +469,9 @@ impl Prepared {
         self.sources
             .iter()
             .all(|(path, print)| fingerprint(fs::read(path).ok().as_deref()) == *print)
-            && field("head") == Some(&json!(head::head(root)))
+            && head::head(root).is_ok_and(|head| field("head") == Some(&json!(head)))
             && field("inProgress") == Some(&json!(in_progress(root)))
-            && listing(root, &protected_dirs(root), pre_commit) == self.listed
+            && listing(root, &protected_dirs(root), pre_commit).as_ref() == Ok(&self.listed)
     }
 
     /// Turns the copy into the snapshot `name`: names it and keeps its seal outside the
@@ -470,9 +492,54 @@ impl Prepared {
         }
         self.committed = true;
         fs::create_dir_all(marker_dir(&root)).map_err(|error| error.to_string())?;
-        fs::write(marker(&root, name), &self.seal)
+        let field = |name: &str| self.manifest.get(name).and_then(Value::as_str);
+        let origin = Origin {
+            head: field("head").map(str::to_string),
+            branch: field("branch").map(str::to_string),
+        };
+        fs::write(marker(&root, name), origin.mark(&self.seal, false))
             .map_err(|error| format!("could not write command marker: {error}"))
     }
+}
+
+/// Where HEAD was before a call. The mark of a snapshot, outside the repository, holds it
+/// next to the seal, so lock can undo a commit even when the call spoiled the copy.
+#[derive(Clone, Default)]
+struct Origin {
+    head: Option<String>,
+    branch: Option<String>,
+}
+
+/// The line in a mark for a snapshot that lock could not settle yet.
+const UNSETTLED: &str = "unsettled";
+
+impl Origin {
+    fn mark(&self, seal: &str, unsettled: bool) -> String {
+        format!(
+            "{seal}\n{}\n{}\n{}\n",
+            self.head.as_deref().unwrap_or("-"),
+            self.branch.as_deref().unwrap_or("-"),
+            if unsettled { UNSETTLED } else { "-" }
+        )
+    }
+
+    /// What the mark says, or the copy itself when the mark is gone.
+    fn of(root: &Path, name: &str) -> Option<Origin> {
+        let known = |text: &str| (text != "-").then(|| text.to_string());
+        if let Ok(mark) = fs::read_to_string(marker(root, name))
+            && let [_, head, branch, ..] = mark.lines().collect::<Vec<_>>()[..]
+        {
+            return Some(Origin {
+                head: known(head),
+                branch: known(branch),
+            });
+        }
+        Snapshot::load(runs(root).join(name)).map(|snapshot| snapshot.origin())
+    }
+}
+
+fn is_unsettled(root: &Path, name: &str) -> bool {
+    fs::read_to_string(marker(root, name)).is_ok_and(|mark| mark.lines().nth(3) == Some(UNSETTLED))
 }
 
 /// Makes the snapshot of the watched files before an agent command runs. The caller
@@ -514,15 +581,11 @@ pub fn before(
     // cannot stand in the way of the new copy.
     match open(root, &name) {
         Found::Sealed(earlier) => {
-            if let Some(message) = settle(root, &earlier)? {
+            if let Some(message) = finish(root, &earlier)? {
                 eprintln!("{message}");
             }
-            discard(root, &name);
         }
-        Found::Broken => {
-            discard(root, &name);
-            eprintln!("{}", fail_closed(root)?);
-        }
+        Found::Broken => eprintln!("{}", finish_broken(root, &name)?),
         Found::Missing => {}
     }
     remove_abandoned_copies(root);
@@ -564,6 +627,13 @@ impl Snapshot {
             .unwrap_or_default()
     }
 
+    fn origin(&self) -> Origin {
+        Origin {
+            head: self.field("head").map(str::to_string),
+            branch: self.field("branch").map(str::to_string),
+        }
+    }
+
     /// `None` when the file was not watched; `Some(None)` when it did not exist.
     /// A `"HEAD"` entry means the file matched the snapshot's commit, so the bytes
     /// come from that commit instead of a copy.
@@ -575,9 +645,6 @@ impl Snapshot {
             return Ok(Some(None));
         };
         if name == "HEAD" {
-            let Some(commit) = self.field("head") else {
-                return Ok(Some(None));
-            };
             // The snapshot keeps the fingerprint of each file it took from HEAD. A file
             // that still matches it holds those same bytes, and reading it is much
             // faster than starting git. A snapshot made by an older lock has none.
@@ -593,7 +660,14 @@ impl Snapshot {
             {
                 return Ok(Some(now));
             }
-            return Ok(Some(git(root, &["show", &format!("{commit}:{path}")]).ok()));
+            let committed = match self.field("head") {
+                Some(commit) => View::Commit(commit.to_string()).read(root, path)?,
+                None => None,
+            };
+            return match committed {
+                Some(bytes) => Ok(Some(Some(bytes))),
+                None => Err(format!("the commit before this call does not have {path}")),
+            };
         }
         fs::read(self.dir.join(name))
             .map(|bytes| Some(Some(bytes)))
@@ -619,7 +693,7 @@ impl Snapshot {
     /// never came because another hook denied it or the agent was stopped. A snapshot
     /// from an older lock records no agent, so only its age counts.
     fn running(&self) -> bool {
-        if !self.fresh() {
+        if !self.fresh() || self.unsettled() {
             return false;
         }
         let age = self
@@ -637,6 +711,11 @@ impl Snapshot {
         }
     }
 
+    /// Whether the call has ended, but lock could not check it.
+    fn unsettled(&self) -> bool {
+        self.manifest.get(UNSETTLED) == Some(&Value::Bool(true))
+    }
+
     fn name(&self) -> String {
         self.dir
             .file_name()
@@ -650,7 +729,8 @@ impl Snapshot {
         if fs::write(self.dir.join(MANIFEST), format!("{:#}\n", self.manifest)).is_ok()
             && let Some(seal) = seal(&self.dir)
         {
-            let _ = fs::write(marker(root, &self.name()), seal);
+            let mark = self.origin().mark(&seal, self.unsettled());
+            let _ = fs::write(marker(root, &self.name()), mark);
         }
     }
 }
@@ -672,7 +752,7 @@ fn open(root: &Path, name: &str) -> Found {
         return Found::Missing;
     }
     match (recorded, Snapshot::load(dir.clone())) {
-        (Some(recorded), Some(snapshot)) if seal(&dir).as_deref() == Some(recorded.trim()) => {
+        (Some(recorded), Some(snapshot)) if seal(&dir).as_deref() == recorded.lines().next() => {
             Found::Sealed(snapshot)
         }
         _ => Found::Broken,
@@ -757,11 +837,11 @@ fn inspect(root: &Path, limit: usize) -> Vec<String> {
     };
     let mut order: Vec<_> = names(root)
         .into_iter()
-        .map(|name| (checked(&name), name))
+        .map(|name| (!is_unsettled(root, &name), checked(&name), name))
         .collect();
     order.sort();
     let mut suspects = Vec::new();
-    for (_, name) in order.into_iter().take(limit) {
+    for (_, _, name) in order.into_iter().take(limit) {
         match open(root, &name) {
             Found::Sealed(snapshot) if snapshot.running() => {
                 let _ = OpenOptions::new()
@@ -777,14 +857,15 @@ fn inspect(root: &Path, limit: usize) -> Vec<String> {
 }
 
 /// Under the lock: settles each suspect that is still broken the only safe way, see
-/// `fail_closed`, and removes each that is stale.
+/// `fail_closed`, tries again on each that could not be settled, and removes each that
+/// is stale.
 fn act_on(root: &Path, suspects: &[String]) -> Result<Vec<String>, String> {
     let mut messages = Vec::new();
     for name in suspects {
         match open(root, name) {
-            Found::Broken => {
-                discard(root, name);
-                messages.push(fail_closed(root)?);
+            Found::Broken => messages.push(finish_broken(root, name)?),
+            Found::Sealed(snapshot) if snapshot.unsettled() => {
+                messages.extend(finish(root, &snapshot)?);
             }
             Found::Sealed(snapshot) if !snapshot.running() => discard(root, name),
             _ => {}
@@ -842,10 +923,12 @@ fn of_session(root: &Path, session: &str) -> Vec<String> {
 }
 
 /// Removes every copy of a session whose turn has ended, so none of its commands is
-/// still running. Stale copies of other sessions go in `inspect`'s turn.
+/// still running. One that lock could not settle stays for the next check. Stale copies of other sessions go in `inspect`'s turn.
 pub fn prune(root: &Path, session: &str) {
     for name in of_session(root, session) {
-        if let Found::Sealed(_) = open(root, &name) {
+        if let Found::Sealed(snapshot) = open(root, &name)
+            && !snapshot.unsettled()
+        {
             discard(root, &name);
         }
     }
@@ -867,6 +950,7 @@ pub fn remove_finished(root: &Path) -> Result<usize, String> {
     for name in names(root) {
         if let Found::Sealed(snapshot) = open(root, &name)
             && !snapshot.running()
+            && !snapshot.unsettled()
         {
             discard(root, &name);
             removed += 1;
@@ -994,14 +1078,46 @@ fn index_state(root: &Path) -> Option<String> {
     Some(format!("{} {}", index.len(), changed.as_nanos()))
 }
 
+/// Writes a file whatever a command put in its way: a folder at this path or a file where
+/// its folder belongs is moved aside, and a file that cannot be written is replaced.
+fn overwrite(full: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = full.parent()
+        && fs::create_dir_all(dir).is_err()
+    {
+        if let Some(blocker) = dir.ancestors().find(|dir| dir.is_file()) {
+            move_aside(blocker)?;
+        }
+        fs::create_dir_all(dir)?;
+    }
+    if full.is_dir() {
+        move_aside(full)?;
+    }
+    fs::write(full, bytes).or_else(|error| {
+        let mode = fs::metadata(full).ok().map(|found| found.permissions());
+        fs::remove_file(full).map_err(|_| error)?;
+        fs::write(full, bytes)?;
+        match mode {
+            Some(mode) => fs::set_permissions(full, mode),
+            None => Ok(()),
+        }
+    })
+}
+
+/// Renames what a command put in the way, so nothing of it is lost.
+fn move_aside(path: &Path) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".moved-by-lock-{}", epoch_seconds()));
+    fs::rename(path, path.with_file_name(name))
+}
+
 fn put(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
     let full = root.join(path);
     match bytes {
         Some(bytes) => {
-            if let Some(dir) = full.parent() {
-                let _ = fs::create_dir_all(dir);
-            }
-            fs::write(&full, bytes).map_err(|error| format!("could not restore {path}: {error}"))
+            overwrite(&full, bytes).map_err(|error| format!("could not restore {path}: {error}"))
+        }
+        None if full.is_dir() => {
+            move_aside(&full).map_err(|error| format!("could not remove {path}: {error}"))
         }
         None if full.exists() => {
             fs::remove_file(&full).map_err(|error| format!("could not remove {path}: {error}"))
@@ -1016,7 +1132,30 @@ fn count(bytes: Option<&[u8]>, needle: &str) -> usize {
     })
 }
 
-fn fetched(root: &Path) -> Result<Vec<String>, String> {
+/// The remote branches that had no reflog when lock first ran in this clone, with the
+/// commits they were at: `git clone` writes none. No agent call may change this list.
+fn clone_notes(root: &Path) -> PathBuf {
+    common_dir(&git_dir(root)).join("lock").join("cloned")
+}
+
+/// Writes that list once, before the first agent command that lock checks here.
+fn note_clone(root: &Path) -> Result<(), String> {
+    let file = clone_notes(root);
+    if file.exists() {
+        return Ok(());
+    }
+    let mut text = String::new();
+    for (tip, name) in remote_branches(root)? {
+        if remote_log(root, &name).is_none() {
+            text.push_str(&format!("{tip} {name}\n"));
+        }
+    }
+    fs::create_dir_all(file.parent().unwrap_or(&file))
+        .and_then(|_| fs::write(&file, text))
+        .map_err(|error| format!("could not note the remote branches: {error}"))
+}
+
+fn remote_branches(root: &Path) -> Result<Vec<(String, String)>, String> {
     let refs = git_text(
         root,
         &[
@@ -1025,70 +1164,130 @@ fn fetched(root: &Path) -> Result<Vec<String>, String> {
             "refs/remotes",
         ],
     )?;
-    let logs = common_dir(&git_dir(root)).join("logs");
     Ok(refs
         .lines()
         .filter_map(|line| line.split_once(' '))
-        .filter_map(|(tip, name)| match fs::read_to_string(logs.join(name)) {
-            Ok(log) => log
-                .lines()
-                .rev()
-                .find(|entry| !entry.ends_with("update by push"))
-                .and_then(|entry| entry.split(' ').nth(1))
-                .filter(|commit| git(root, &["cat-file", "-e", commit]).is_ok())
-                .map(str::to_string),
-            Err(_) => Some(tip.to_string()),
-        })
+        .map(|(tip, name)| (tip.to_string(), name.to_string()))
         .collect())
 }
 
-fn branch(root: &Path) -> Option<String> {
-    let head = fs::read_to_string(git_dir(root).join("HEAD")).ok()?;
-    head.strip_prefix("ref: ")
-        .map(|name| name.trim().to_string())
+/// Each move of a remote branch, oldest first, as the commit it moved to and why, or
+/// `None` when git keeps no reflog for it.
+fn remote_log(root: &Path, name: &str) -> Option<Vec<(String, String)>> {
+    let common = common_dir(&git_dir(root));
+    if common.join("reftable").is_dir() {
+        let text = git_text(root, &["log", "-g", "--format=%H %gs", name, "--"]).ok()?;
+        let moves: Vec<(String, String)> = text
+            .lines()
+            .rev()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(commit, why)| (commit.to_string(), why.to_string()))
+            .collect();
+        return (!moves.is_empty()).then_some(moves);
+    }
+    let bytes = fs::read(common.join("logs").join(name)).ok()?;
+    Some(
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter_map(|entry| {
+                let commit = entry.split(' ').nth(1)?;
+                Some((commit.to_string(), entry.to_string()))
+            })
+            .collect(),
+    )
+}
+
+/// The commits that remote branches had after a fetch or the clone, and the branches
+/// whose origin nothing in this clone tells. A push also moves a remote branch, so
+/// without a reflog a branch proves nothing.
+fn fetched(root: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    let cloned = fs::read_to_string(clone_notes(root)).unwrap_or_default();
+    let (mut commits, mut unknown) = (Vec::new(), Vec::new());
+    for (tip, name) in remote_branches(root)? {
+        let Some(moves) = remote_log(root, &name) else {
+            if cloned.lines().any(|line| line == format!("{tip} {name}")) {
+                commits.push(tip);
+            } else {
+                unknown.push(name.trim_start_matches("refs/remotes/").to_string());
+            }
+            continue;
+        };
+        let last = moves
+            .iter()
+            .rev()
+            .find(|(_, why)| !why.ends_with("update by push"));
+        if let Some((commit, _)) = last
+            && git(root, &["cat-file", "-e", commit]).is_ok()
+        {
+            commits.push(commit.clone());
+        }
+    }
+    Ok((commits, unknown))
 }
 
 struct HeadMove<'a> {
     root: &'a Path,
-    snapshot: &'a Snapshot,
+    /// `None` when the snapshot cannot be trusted. Then lock's own notes cannot either.
+    snapshot: Option<&'a Snapshot>,
     old: Option<String>,
+    branch: Option<String>,
     clean: Option<bool>,
     known: Option<HashSet<String>>,
+    /// Why lock could not tell something, for the person.
+    doubts: Vec<String>,
 }
 
 impl HeadMove<'_> {
-    fn new<'a>(root: &'a Path, snapshot: &'a Snapshot) -> HeadMove<'a> {
+    fn new<'a>(root: &'a Path, origin: Origin, snapshot: Option<&'a Snapshot>) -> HeadMove<'a> {
         HeadMove {
             root,
             snapshot,
-            old: snapshot.field("head").map(str::to_string),
+            old: origin.head,
+            branch: origin.branch,
             clean: None,
             known: None,
+            doubts: Vec::new(),
         }
     }
 
+    fn doubt(&mut self, why: String) {
+        if !self.doubts.contains(&why) {
+            self.doubts.push(why);
+        }
+    }
+
+    /// The approvals that a person gave here or that came from a remote.
     fn known(&mut self) -> Result<&HashSet<String>, String> {
         if self.known.is_none() {
-            let mut known = pending::remembered_approvals(self.root);
-            let mut revs = fetched(self.root)?;
+            let mut known = HashSet::new();
+            let (mut revs, unknown) = fetched(self.root)?;
             revs.extend(self.old.clone());
             let revs: Vec<&str> = revs.iter().map(String::as_str).collect();
             let committed = committed_approvals(self.root, &revs)?;
             known.extend(committed.iter().map(Approval::print));
-            for path in self.snapshot.files() {
-                if path.starts_with(&format!("{APPROVALS}/"))
-                    && let Some(bytes) = self.snapshot.read(self.root, &path)?.flatten()
-                    && let Ok(record) = parse_approval(&path, &bytes)
-                {
-                    known.insert(record.print());
+            if let Some(snapshot) = self.snapshot {
+                known.extend(pending::remembered_approvals(self.root));
+                for path in snapshot.files() {
+                    if path.starts_with(&format!("{APPROVALS}/"))
+                        && let Some(bytes) = snapshot.read(self.root, &path)?.flatten()
+                        && let Ok(record) = parse_approval(&path, &bytes)
+                    {
+                        known.insert(record.print());
+                    }
                 }
+            }
+            if !unknown.is_empty() {
+                self.doubt(format!(
+                    "git keeps no reflog for {}, so lock cannot tell whether its approvals were fetched or written here. The user can run the command themselves. For later fetches, they can run `git config core.logAllRefUpdates true`.",
+                    unknown.join(", ")
+                ));
             }
             self.known = Some(known);
         }
         Ok(self.known.get_or_insert_default())
     }
 
-    fn unknown_approvals(&mut self, from: &str, to: &View) -> Result<Vec<String>, String> {
+    fn unknown_approvals(&mut self, from: Option<&str>, to: &View) -> Result<Vec<String>, String> {
         let added = added_approvals(self.root, from, to)?;
         if added.is_empty() {
             return Ok(Vec::new());
@@ -1103,29 +1302,121 @@ impl HeadMove<'_> {
 
     fn check(&mut self, old: &str, new: &str) -> Result<bool, String> {
         let base = git_text(self.root, &["merge-base", old, new])?;
-        let head = View::Commit("HEAD".into());
+        let head = View::Commit(new.to_string());
         Ok(violations(self.root, &head, &base)?.is_empty()
-            && self.unknown_approvals(&base, &head)?.is_empty())
+            && self.unknown_approvals(Some(&base), &head)?.is_empty())
     }
 
+    /// Whether the first commit of a branch holds locked text as it was before the call.
+    /// There is no commit to compare with, only the copy.
+    fn check_first(&mut self, new: &str) -> Result<bool, String> {
+        let Some(snapshot) = self.snapshot else {
+            return Ok(false);
+        };
+        let root = self.root;
+        let head = View::Commit(new.to_string());
+        if !self.unknown_approvals(None, &head)?.is_empty() {
+            return Ok(false);
+        }
+        let approvals: Vec<Approval> = added_approvals(root, None, &head)?
+            .into_iter()
+            .filter_map(|(_, record)| record)
+            .collect();
+        let same = |path: &str, id: &str, before: &str, now: Option<&str>| {
+            now == Some(before) || leads(approvals.iter(), path, id, Some(before), now)
+        };
+        let locks = inventory(root, &head)?;
+        let files = snapshot.files();
+        let committed = head.read_all(root, &files)?;
+        let whole = parse_file_locks(snapshot.read(root, FILE_LOCKS)?.flatten().as_deref())?;
+        for (path, now) in files.iter().zip(committed) {
+            // A file that is not committed yet did not change.
+            let (Some(now), Some(before)) = (now, snapshot.read(root, path)?.flatten()) else {
+                continue;
+            };
+            if whole.contains(path) && !same(path, WHOLE_FILE, &hash(&before), Some(&hash(&now))) {
+                return Ok(false);
+            }
+            for region in regions(path, &decode(&before).0).unwrap_or_default() {
+                let now = locks
+                    .get(&(path.clone(), region.id.clone()))
+                    .and_then(|entry| entry.hash.as_deref());
+                if !same(path, &region.id, &region.hash, now) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether HEAD is where it was, or moved only through commits that lock accepts.
+    /// What lock cannot tell is not clean.
     fn is_clean(&mut self) -> bool {
         if let Some(clean) = self.clean {
             return clean;
         }
-        let new = git_text(self.root, &["rev-parse", "--verify", "-q", "HEAD"]).ok();
-        let clean = match (self.old.clone(), new) {
-            (Some(old), Some(new)) if old != new => self.check(&old, &new).unwrap_or(false),
-            _ => true,
-        };
+        let judged = head::head(self.root).and_then(|new| match (self.old.clone(), new) {
+            (old, new) if old == new => Ok(true),
+            (Some(old), Some(new)) => self.check(&old, &new),
+            (None, Some(new)) => self.check_first(&new),
+            _ => Ok(false),
+        });
+        let clean = judged.unwrap_or_else(|error| {
+            self.doubt(error);
+            false
+        });
         self.clean = Some(clean);
         clean
     }
 
-    fn brought(&mut self, path: &str, now: Option<&[u8]>) -> bool {
-        self.old.is_some()
-            && head::head(self.root) != self.old
-            && as_committed(self.root, path, self.old.as_deref(), now)
-            && self.is_clean()
+    /// Takes HEAD back to where it was when it moved through a commit that lock does not
+    /// accept. The other changes of those commits stay staged.
+    fn undo(&mut self) -> Result<Option<String>, String> {
+        let root = self.root;
+        let new = head::head(root)?;
+        if new == self.old || self.is_clean() {
+            return Ok(None);
+        }
+        let now_on = head::branch(root);
+        let same_branch = now_on.is_some() && now_on == self.branch;
+        let cannot =
+            |error: String| format!("could not undo commits that skipped the lock hook: {error}");
+        let note = match (self.old.clone(), new, now_on) {
+            (Some(old), Some(new), _) => {
+                let ancestor = git(root, &["merge-base", "--is-ancestor", &old, &new]).is_ok();
+                if ancestor || same_branch {
+                    let commits = git_text(root, &["log", "--format=%h", &format!("{old}..{new}")])
+                        .unwrap_or_default();
+                    git(root, &["reset", "--soft", &old]).map_err(cannot)?;
+                    format!(
+                        "lock: HEAD moved through commits with a locked change or an approval that no person approved, so lock undid them ({}) and kept their other changes staged.\n",
+                        commits.lines().collect::<Vec<_>>().join(", ")
+                    )
+                } else {
+                    format!(
+                        "lock: HEAD moved with locked changes; `lock check --base {old}` fails, so lock could not undo the commits.\n"
+                    )
+                }
+            }
+            (Some(old), None, Some(branch)) if same_branch => {
+                git(root, &["update-ref", &branch, &old]).map_err(cannot)?;
+                "lock: the current branch lost its commits, and with them the history of its approvals, so lock put them back.\n".to_string()
+            }
+            (None, Some(new), Some(branch)) if same_branch => {
+                git(root, &["update-ref", "-d", &branch, &new]).map_err(cannot)?;
+                "lock: the first commit holds a locked change or an approval that no person approved, so lock undid it and kept its other changes staged.\n".to_string()
+            }
+            _ => return Ok(None),
+        };
+        self.clean = None;
+        Ok(Some(note))
+    }
+
+    fn brought(&mut self, path: &str, now: Option<&[u8]>) -> Result<bool, String> {
+        Ok(self.old.is_some()
+            && head::head(self.root)? != self.old
+            && as_committed(self.root, path, self.old.as_deref(), now)?
+            && self.is_clean())
     }
 }
 
@@ -1139,25 +1430,41 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
-    fn returned_to_head(&mut self, path: &str, now: Option<&[u8]>) -> bool {
-        as_committed(self.root, path, self.head.old.as_deref(), now) && self.head.is_clean()
+    fn returned_to_head(&mut self, path: &str, now: Option<&[u8]>) -> Result<bool, String> {
+        Ok(as_committed(self.root, path, self.head.old.as_deref(), now)? && self.head.is_clean())
     }
 
-    fn head_state(&mut self, path: &str, id: &str) -> Option<String> {
-        let root = self.root;
-        let bytes = self
-            .head_files
-            .entry(path.to_string())
-            .or_insert_with(|| git(root, &["show", &format!("HEAD:{path}")]).ok())
-            .clone()?;
-        lock_state(path, id, &bytes)
-    }
-
-    fn allows(&mut self, path: &str, id: &str, from: Option<&str>, to: Option<&str>) -> bool {
-        if self.records.allow(path, id, from, to).unwrap_or(false) {
-            return true;
+    fn head_state(&mut self, path: &str, id: &str) -> Result<Option<String>, String> {
+        if !self.head_files.contains_key(path) {
+            let bytes = committed(self.root, head::head(self.root)?.as_deref(), path)?;
+            self.head_files.insert(path.to_string(), bytes);
         }
-        to.is_some() && self.head_state(path, id).as_deref() == to && self.head.is_clean()
+        let bytes = self.head_files.get(path).and_then(Option::as_deref);
+        Ok(bytes.and_then(|bytes| lock_state(path, id, bytes)))
+    }
+
+    fn allows(
+        &mut self,
+        path: &str,
+        id: &str,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<bool, String> {
+        match self.records.allow(path, id, from, to) {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            // An approval that cannot be judged does not count, and the person hears why.
+            Err(error) => self.head.doubt(error),
+        }
+        Ok(to.is_some() && self.head_state(path, id)?.as_deref() == to && self.head.is_clean())
+    }
+}
+
+/// A file as a commit has it, or `None` when the commit does not have it.
+fn committed(root: &Path, commit: Option<&str>, path: &str) -> Result<Option<Vec<u8>>, String> {
+    match commit {
+        Some(commit) => View::Commit(commit.to_string()).read(root, path),
+        None => Ok(None),
     }
 }
 
@@ -1172,9 +1479,10 @@ pub fn settle_background(root: &Path, session: &str) -> Result<Option<String>, S
         let Found::Sealed(snapshot) = open(root, &name) else {
             continue;
         };
-        let result = settle(root, &snapshot);
-        discard(root, &snapshot.name());
-        messages.extend(result?);
+        match finish(root, &snapshot) {
+            Ok(message) => messages.extend(message),
+            Err(error) => messages.push(format!("lock: {error}")),
+        }
     }
     Ok((!messages.is_empty()).then(|| {
         messages.join(
@@ -1189,66 +1497,124 @@ pub fn after(root: &Path, session: &str, command: &str) -> Result<Option<String>
     let snapshot_key = key(session, command);
     let snapshot = match open(root, &snapshot_key) {
         Found::Missing => return Ok(None),
-        Found::Broken => {
-            discard(root, &snapshot_key);
-            return fail_closed(root).map(Some);
-        }
+        Found::Broken => return finish_broken(root, &snapshot_key).map(Some),
         Found::Sealed(snapshot) => snapshot,
     };
     crate::trace::step("after: opened snapshot");
-    let result = settle(root, &snapshot);
+    let result = finish(root, &snapshot);
     crate::trace::step("after: settled");
-    let result = match result {
-        Err(error) => recover_deleted(root).map(|restored| {
-            Some(format!(
-                "{}\n\nlock could not read its snapshot: {error}",
-                restored.map_or_else(
-                    || "lock could not verify this call against its original snapshot".into(),
-                    |list| format!("lock put the locked text back to the last commit: {list}.")
-                )
-            ))
-        }),
-        other => other,
-    };
-    discard(root, &snapshot_key);
     result
 }
 
+/// How a person gets past a check that keeps failing.
+fn left_open(root: &Path, name: &str, error: &str) -> String {
+    format!(
+        "lock could not check what this command changed: {error}. Until it can, agent commands do not start here. Ask the user to repair what git or lock could not read. If that is not possible, the user can run `lock check`, look at the last commits, and then delete {} and {}",
+        runs(root).join(name).display(),
+        marker(root, name).display()
+    )
+}
+
+/// Settles a snapshot, and lets go of it only when that worked. When settling fails, the
+/// locked text goes back to the commit from before the call. When that fails too, the
+/// snapshot stays, and the next check tries again.
+fn finish(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
+    let name = snapshot.name();
+    let result = settle(root, snapshot).or_else(|error: String| -> Result<_, String> {
+        let restored = recover(root, snapshot.origin(), Some(snapshot)).map_err(|second| {
+            if second == error {
+                error.clone()
+            } else {
+                format!("{error}; {second}")
+            }
+        })?;
+        Ok(Some(format!(
+            "lock could not check this call completely: {error}.\n\n{}",
+            if restored.is_empty() {
+                "No locked text differs from the last commit without an approval.".into()
+            } else {
+                format!("lock went back to the commit before the call.\n{restored}")
+            }
+        )))
+    });
+    match result {
+        Ok(message) => {
+            discard(root, &name);
+            Ok(message)
+        }
+        Err(error) => {
+            let mut kept = Snapshot {
+                dir: snapshot.dir.clone(),
+                manifest: snapshot.manifest.clone(),
+            };
+            if let Some(manifest) = kept.manifest.as_object_mut() {
+                manifest.insert(UNSETTLED.into(), json!(true));
+            }
+            kept.save(root);
+            Err(left_open(root, &name, &error))
+        }
+    }
+}
+
+/// The same for a snapshot that changed or went missing during its call.
+fn finish_broken(root: &Path, name: &str) -> Result<String, String> {
+    let message =
+        fail_closed(root, Origin::of(root, name)).map_err(|error| left_open(root, name, &error))?;
+    discard(root, name);
+    Ok(message)
+}
+
 /// A snapshot that changed or went missing during a call cannot say what the call
-/// changed, so lock assumes the worst: locked text that no approval covers goes back
-/// to the last commit, open in-chat tickets are dropped, and the commit hook is put
-/// back. Nothing the call wrote is trusted.
-fn fail_closed(root: &Path) -> Result<String, String> {
+/// changed, so lock assumes the worst: commits that hold a locked change are undone,
+/// locked text goes back to the last commit, open in-chat tickets and approvals that are
+/// not committed are dropped, and the commit hook is put back. Nothing the call wrote is
+/// trusted.
+fn fail_closed(root: &Path, origin: Option<Origin>) -> Result<String, String> {
     ask::drop_tickets(root);
     pending::forget_approvals(root);
-    let restored = recover_deleted(root)?;
+    let notes = clone_notes(root);
+    let _ = fs::create_dir_all(notes.parent().unwrap_or(&notes));
+    fs::write(&notes, "").map_err(|error| format!("could not reset lock's notes: {error}"))?;
+    let origin = match origin {
+        Some(origin) => origin,
+        None => Origin {
+            head: head::head(root)?,
+            branch: head::branch(root),
+        },
+    };
+    let restored = recover(root, origin, None)?;
     Ok(format!(
-        "lock: its snapshot of this call was changed or deleted while the call ran, so lock cannot tell what the call changed. It dropped open approval prompts and put locked text that no approval covers back to the last commit{}. Do not touch lock's files in the git directory. Ask the user to run `lock check`.",
-        restored
-            .map(|list| format!(" ({list})"))
-            .unwrap_or_default()
+        "lock: its snapshot of this call was changed or deleted while the call ran, so lock cannot tell what the call changed. It dropped open approval prompts and approvals that were not committed, and put locked text back to the last commit. The user finds text that was put back in `lock approve`.{} Do not touch lock's files in the git directory. Ask the user to run `lock check`.",
+        if restored.is_empty() {
+            String::new()
+        } else {
+            format!("\n{restored}\n")
+        }
     ))
 }
 
-fn restore_unreadable(root: &Path) -> Result<Vec<String>, String> {
+/// Locked files that lock cannot read, or whose committed version it cannot read, go back
+/// to `base`.
+fn restore_unreadable(root: &Path, base: &str) -> Result<Vec<String>, String> {
     let mut restored = Vec::new();
-    let head = View::Commit("HEAD".into());
-    if git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_err() {
-        return Ok(restored);
-    }
-    if parse_file_locks(fs::read(root.join(FILE_LOCKS)).ok().as_deref()).is_err() {
-        put(root, FILE_LOCKS, head.read(root, FILE_LOCKS).as_deref())?;
+    let base = View::Commit(base.to_string());
+    if disk_locks(root).is_err() {
+        put(root, FILE_LOCKS, base.read(root, FILE_LOCKS)?.as_deref())?;
         restored.push(FILE_LOCKS.to_string());
     }
-    let marked = head.marked(root)?;
+    let marked = base.marked(root)?;
     let unreadable =
         |path: &str, bytes: &[u8]| !bytes.contains(&0) && regions(path, &decode(bytes).0).is_err();
-    for (path, committed) in marked.iter().zip(head.read_all(root, &marked)) {
-        let now = fs::read(root.join(path)).ok();
-        let Some(committed) = committed.filter(|bytes| now.as_ref() != Some(bytes)) else {
+    for (path, committed) in marked.iter().zip(base.read_all(root, &marked)?) {
+        let now = read_disk(&root.join(path));
+        let Some(committed) = committed.filter(|bytes| now != Ok(Some(bytes.clone()))) else {
             continue;
         };
-        if unreadable(path, &committed) || now.is_some_and(|now| unreadable(path, &now)) {
+        let broken = match &now {
+            Ok(now) => now.as_ref().is_some_and(|now| unreadable(path, now)),
+            Err(_) => true,
+        };
+        if broken || unreadable(path, &committed) {
             put(root, path, Some(&committed))?;
             restored.push(format!("{path} (broken markers)"));
         }
@@ -1256,36 +1622,153 @@ fn restore_unreadable(root: &Path) -> Result<Vec<String>, String> {
     Ok(restored)
 }
 
-fn recover_deleted(root: &Path) -> Result<Option<String>, String> {
-    let mut restored = restore_unreadable(root)?;
-    let problems = violations_to_repair(root)?;
-    for problem in problems {
-        if problem.before.id == WHOLE_FILE && problem.after.is_none() {
-            let list = fs::read(root.join(FILE_LOCKS)).ok();
-            let mut files = parse_file_locks(list.as_deref())?;
-            files.push(problem.before.path.clone());
+/// Removes the approvals in the working tree that neither a person gave here nor a fetch
+/// brought, so they allow nothing.
+fn drop_unknown_approvals(root: &Path, head: &mut HeadMove) -> Result<Vec<String>, String> {
+    let mut files = Vec::new();
+    walk(root, APPROVALS, &mut files)?;
+    let commit = head::head(root)?;
+    let committed = match &commit {
+        Some(commit) => View::Commit(commit.clone()).read_all(root, &files)?,
+        None => vec![None; files.len()],
+    };
+    let mut dropped = Vec::new();
+    for (path, committed) in files.iter().zip(committed) {
+        let now = read_disk(&root.join(path)).unwrap_or_default();
+        if now.is_some() && now == committed {
+            continue;
+        }
+        let known = match now.as_deref().map(|now| parse_approval(path, now)) {
+            Some(Ok(record)) => head.known()?.contains(&record.print()),
+            _ => false,
+        };
+        if !known {
+            put(root, path, committed.as_deref())?;
+            dropped.push(path.clone());
+        }
+    }
+    let staged = head.unknown_approvals(commit.as_deref(), &View::Index)?;
+    unstage(root, &staged)?;
+    dropped.extend(staged);
+    dropped.sort();
+    dropped.dedup();
+    Ok(dropped)
+}
+
+fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["--literal-pathspecs", "reset", "-q", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    git(root, &args)
+        .map(|_| ())
+        .map_err(|error| format!("could not unstage approvals no person gave: {error}"))
+}
+
+/// Goes back to the commit from before a call that lock could not settle. Every part runs
+/// although another one fails, HEAD first: comparing with a commit that the call made
+/// would find nothing. Returns what it put back, one line each.
+fn recover(root: &Path, origin: Origin, snapshot: Option<&Snapshot>) -> Result<String, String> {
+    let mut lines = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    if let Some(snapshot) = snapshot {
+        match restore_state(root, snapshot) {
+            Ok(state) => lines.extend(state),
+            Err(error) => errors.push(error),
+        }
+    }
+    let mut head = HeadMove::new(root, origin, snapshot);
+    match head.undo() {
+        Ok(note) => lines.extend(note.map(|note| note.trim().to_string())),
+        Err(error) => errors.push(error),
+    }
+    if let Some(snapshot) = snapshot {
+        match restore_hook_files(root, snapshot) {
+            Ok(files) => lines.extend(files),
+            Err(error) => errors.push(error),
+        }
+        match restore_settings(root, snapshot) {
+            Ok(settings) => lines.extend(settings.undone),
+            Err(error) => errors.push(error),
+        }
+    }
+    match drop_unknown_approvals(root, &mut head) {
+        Ok(dropped) => lines.extend(dropped),
+        Err(error) => errors.push(error),
+    }
+    // A commit that lock does not accept and could not undo is nothing to go back to.
+    let now = head::head(root)?;
+    let base = if head.is_clean() {
+        now
+    } else {
+        head.old.clone()
+    };
+    match base {
+        Some(base) => match restore_text(root, &base) {
+            Ok(restored) => lines.extend(restored),
+            Err(error) => errors.push(error),
+        },
+        None if snapshot.is_some() => {
+            errors.push("there is no commit to go back to".into());
+        }
+        None => {}
+    }
+    if let Err(error) = keep_git_hook(root) {
+        errors.push(error);
+    }
+    errors.sort();
+    errors.dedup();
+    if !errors.is_empty() {
+        return Err(errors.join("; "));
+    }
+    lines.extend(head.doubts);
+    Ok(lines
+        .iter()
+        .map(|line| format!("  {line}"))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+/// Puts locked text that no approval covers back to `base`. The person can still approve
+/// what it was.
+fn restore_text(root: &Path, base: &str) -> Result<Vec<String>, String> {
+    let mut restored = restore_unreadable(root, base)?;
+    let commit = View::Commit(base.to_string());
+    for problem in violations_to_repair(root, base)? {
+        let (path, id) = (&problem.before.path, &problem.before.id);
+        if *id == WHOLE_FILE && problem.after.is_none() {
+            let mut files = disk_locks(root)?;
+            files.push(path.clone());
             let text = format!("{:#}\n", json!({ "files": files }));
             put(root, FILE_LOCKS, Some(text.as_bytes()))?;
         }
-        let head = View::Commit("HEAD".into()).read(root, &problem.before.path);
-        let full = root.join(&problem.before.path);
-        let bytes = match (
-            problem.before.id.as_str(),
-            head.as_deref(),
-            fs::read(&full).ok(),
-        ) {
-            (WHOLE_FILE, Some(head), _) => head.to_vec(),
-            (id, Some(head), Some(current)) => {
-                splice(&problem.before.path, head, &current, &[id]).unwrap_or_else(|| head.to_vec())
-            }
-            (_, Some(head), None) => head.to_vec(),
-            _ => continue,
+        let Some(old) = commit.read(root, path)? else {
+            continue;
         };
-        put(root, &problem.before.path, Some(&bytes))?;
-        restored.push(format!("{} :: {}", problem.before.path, problem.before.id));
+        let bytes = match read_disk(&root.join(path)) {
+            Ok(Some(current)) if id != WHOLE_FILE => {
+                splice(path, &old, &current, &[id]).unwrap_or(old)
+            }
+            _ => old,
+        };
+        put(root, path, Some(&bytes))?;
+        let after = problem.after.as_ref();
+        pending::save(
+            root,
+            path,
+            id,
+            (problem.before.hash.clone(), &problem.before.text),
+            (
+                after.and_then(|entry| entry.hash.clone()),
+                after.map_or("", |entry| entry.text.as_str()),
+            ),
+            problem.stays.as_deref(),
+            crate::card::requester(),
+        );
+        restored.push(format!("{path} :: {id}"));
     }
-    ensure_git_hook(root)?;
-    Ok((!restored.is_empty()).then(|| restored.join(", ")))
+    Ok(restored)
 }
 
 /// Puts lock's own state and the git hooks back as the snapshot has them. It runs
@@ -1316,6 +1799,7 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
     let git = canonical_existing(&git_dir(root));
     let old_head = snapshot.field("head");
     let mut changed = Vec::new();
+    let mut failed = None;
     for path in paths {
         let key = path.to_string_lossy();
         let before = recorded
@@ -1336,95 +1820,52 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
             .ok()
             .filter(|_| !git.as_ref().is_some_and(|git| path.starts_with(git)))
             .map(|rel| rel.to_string_lossy().replace('\\', "/"));
-        if tracked.is_some_and(|rel| as_committed(root, &rel, old_head, now.as_deref())) {
+        if let Some(rel) = tracked
+            && as_committed(root, &rel, old_head, now.as_deref())?
+        {
             continue;
         }
-        match &before {
-            Some(bytes) => {
-                if let Some(dir) = path.parent() {
-                    let _ = fs::create_dir_all(dir);
-                }
-                fs::write(&path, bytes)
-            }
+        let done = match &before {
+            Some(bytes) => overwrite(&path, bytes),
             None => fs::remove_file(&path),
+        };
+        // The other files go back all the same.
+        if let Err(error) = done {
+            failed = Some(format!("could not restore {key}: {error}"));
+            continue;
         }
-        .map_err(|error| format!("could not restore {key}: {error}"))?;
         let shown = path.strip_prefix(&base).unwrap_or(&path);
         changed.push(shown.to_string_lossy().replace('\\', "/"));
     }
-    Ok(changed)
+    match failed {
+        Some(error) => Err(error),
+        None => Ok(changed),
+    }
 }
 
 /// Whether a tracked file is as git has it after a call: it holds its content at
 /// HEAD, or it is gone because HEAD moved away from the commit that had it. This is
 /// the state that a checkout, a pull, or a merge leaves, and returning a file to its
 /// committed state is allowed, as it is for locked text.
-fn as_committed(root: &Path, rel: &str, old_head: Option<&str>, now: Option<&[u8]>) -> bool {
-    let at = |commit: &str| git(root, &["show", &format!("{commit}:{rel}")]).ok();
-    match now {
-        Some(now) => at("HEAD").is_some_and(|committed| hash(&committed) == hash(now)),
-        None => at("HEAD").is_none() && old_head.is_some_and(|old| at(old).is_some()),
-    }
+fn as_committed(
+    root: &Path,
+    rel: &str,
+    old_head: Option<&str>,
+    now: Option<&[u8]>,
+) -> Result<bool, String> {
+    let at_head = committed(root, head::head(root)?.as_deref(), rel)?;
+    Ok(match now {
+        Some(now) => at_head.is_some_and(|committed| hash(&committed) == hash(now)),
+        None => at_head.is_none() && committed(root, old_head, rel)?.is_some(),
+    })
 }
 
-fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
-    // lock's own state goes back first, whatever else the call did.
-    let state = restore_state(root, snapshot)?;
-    let state_note = (!state.is_empty()).then(|| {
-        format!(
-            "lock: this command changed {}, which holds lock's own state or the git hooks, so lock put it back. Do not touch these files.",
-            state.join(", ")
-        )
-    });
-    if snapshot.manifest.get("inProgress") == Some(&Value::Bool(true)) && in_progress(root) {
-        // A merge or rebase stopped on a conflict; the commit hook judges the result.
-        return Ok(state_note);
-    }
-    let mut undone: Vec<String> = Vec::new();
-    let mut put_back: Vec<ask::Ask> = Vec::new();
-    let copied = snapshot.files();
-
-    let mut head = HeadMove::new(root, snapshot);
-
-    // The lock configuration: an agent may add whole-file locks and nothing else.
-    let mut config: Vec<String> = copied
-        .iter()
-        .filter(|path| path.starts_with(".locks/"))
-        .cloned()
-        .collect();
-    let mut present = Vec::new();
-    walk(root, ".locks", &mut present);
-    for path in present {
-        if !config.contains(&path) {
-            config.push(path);
-        }
-    }
-    for path in config {
-        let before = snapshot.read(root, &path)?.unwrap_or(None);
-        let now = fs::read(root.join(&path)).ok();
-        if now == before {
-            continue;
-        }
-        if path == FILE_LOCKS
-            && let (Ok(old), Ok(new)) = (
-                parse_file_locks(before.as_deref()),
-                parse_file_locks(now.as_deref()),
-            )
-            && old.iter().all(|item| new.contains(item))
-        {
-            continue;
-        }
-        if head.brought(&path, now.as_deref()) {
-            continue;
-        }
-        put(root, &path, before.as_deref())?;
-        undone.push(path);
-    }
-
+/// Puts back the hook files that a call changed so that lock may no longer run.
+fn restore_hook_files(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String> {
     let husky = snapshot.manifest.get("husky") == Some(&Value::Bool(true));
 
-    // The hook files must keep running lock.
-    for path in &copied {
+    let mut undone = Vec::new();
+    for path in &snapshot.files() {
         let config = HOOK_CONFIGS.contains(&path.as_str());
         if !config && !is_pre_commit(path) {
             continue;
@@ -1452,14 +1893,15 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         let script = |bytes: &Option<Vec<u8>>| bytes.as_deref().map(|bytes| decode(bytes).0);
         let (old, new) = (script(&before), script(&now));
         let checks = |script: &Option<String>| {
-            up_to_check(script.as_deref().unwrap_or_default(), husky).is_some()
+            let script = script.as_deref().unwrap_or_default();
+            u8::from(up_to_check(script, husky).is_some()) + u8::from(runs_check(script, husky))
         };
         let hook_changed = !config
             && !(husky && keeps_check(old.as_deref(), new.as_deref()))
             && !(now.is_some()
-                && as_committed(root, path, None, now.as_deref())
+                && as_committed(root, path, None, now.as_deref())?
                 && count(now.as_deref(), "# lock") >= count(before.as_deref(), "# lock")
-                && (!checks(&old) || checks(&new)));
+                && checks(&new) >= checks(&old));
         if weakened || hook_changed {
             put(root, path, before.as_deref())?;
             #[cfg(unix)]
@@ -1479,8 +1921,19 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             undone.push(path.clone());
         }
     }
+    Ok(undone)
+}
 
-    // Agent settings outside the repository may not turn hooks off.
+struct Settings {
+    undone: Vec<String>,
+    /// Whether a change was kept for the person to apply again.
+    kept: bool,
+    husky_moved: bool,
+}
+
+/// Puts back settings outside the repository that a call used to turn hooks off.
+fn restore_settings(root: &Path, snapshot: &Snapshot) -> Result<Settings, String> {
+    let mut undone = Vec::new();
     let mut settings_kept = false;
     let mut husky_moved = false;
     let external = snapshot
@@ -1507,7 +1960,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         };
         if guard::weakens(kind, text(&before).as_deref(), text(&now).as_deref()) {
             match &before {
-                Some(bytes) => fs::write(&full, bytes),
+                Some(bytes) => overwrite(&full, bytes),
                 None => fs::remove_file(&full),
             }
             .map_err(|error| format!("could not restore {path}: {error}"))?;
@@ -1537,56 +1990,98 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             husky_moved = moved.0.is_some_and(|path| path.ends_with("/_"));
         }
     }
+    Ok(Settings {
+        undone,
+        kept: settings_kept,
+        husky_moved,
+    })
+}
+
+fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
+    // lock's own state goes back first, whatever else the call did.
+    let state = restore_state(root, snapshot)?;
+    let state_note = (!state.is_empty()).then(|| {
+        format!(
+            "lock: this command changed {}, which holds lock's own state or the git hooks, so lock put it back. Do not touch these files.",
+            state.join(", ")
+        )
+    });
+    if snapshot.manifest.get("inProgress") == Some(&Value::Bool(true)) && in_progress(root) {
+        // A merge or rebase stopped on a conflict; the commit hook judges the result.
+        return Ok(state_note);
+    }
+    let mut undone: Vec<String> = Vec::new();
+    let mut put_back: Vec<ask::Ask> = Vec::new();
+    let copied = snapshot.files();
+
+    let mut head = HeadMove::new(root, snapshot.origin(), Some(snapshot));
+
+    // The lock configuration: an agent may add whole-file locks and nothing else.
+    let mut config: Vec<String> = copied
+        .iter()
+        .filter(|path| path.starts_with(".locks/"))
+        .cloned()
+        .collect();
+    let mut present = Vec::new();
+    walk(root, ".locks", &mut present)?;
+    for path in present {
+        if !config.contains(&path) {
+            config.push(path);
+        }
+    }
+    for path in config {
+        let before = snapshot.read(root, &path)?.unwrap_or(None);
+        let now = fs::read(root.join(&path)).ok();
+        if now == before {
+            continue;
+        }
+        if path == FILE_LOCKS
+            && let (Ok(old), Ok(new)) = (
+                parse_file_locks(before.as_deref()),
+                parse_file_locks(now.as_deref()),
+            )
+            && old.iter().all(|item| new.contains(item))
+        {
+            continue;
+        }
+        if head.brought(&path, now.as_deref())? {
+            continue;
+        }
+        put(root, &path, before.as_deref())?;
+        undone.push(path);
+    }
+
+    // The hook files must keep running lock.
+    undone.extend(restore_hook_files(root, snapshot)?);
+    let settings = restore_settings(root, snapshot)?;
+    undone.extend(settings.undone);
 
     let mut judge = Judge {
         root,
-        records: disk_approvals(root, None)?,
+        records: disk_approvals(root, None, true)?,
         head,
         head_files: HashMap::new(),
     };
-    let mut head_note = None;
-    if let Some(old) = judge.head.old.clone()
-        && let Some(new) = head::head(root)
-        && old != new
-        && !judge.head.is_clean()
-    {
-        let ancestor = git(root, &["merge-base", "--is-ancestor", &old, &new]).is_ok();
-        let rewritten = snapshot.field("branch").is_some()
-            && snapshot.field("branch") == branch(root).as_deref();
-        if ancestor || rewritten {
-            let commits = git_text(root, &["log", "--format=%h", &format!("{old}..{new}")])
-                .unwrap_or_default();
-            git(root, &["reset", "--soft", &old]).map_err(|error| {
-                format!("could not undo commits that skipped the lock hook: {error}")
-            })?;
-            judge.head.clean = None;
-            head_note = Some(format!(
-                "lock: HEAD moved through commits with a locked change or an approval that no person approved, so lock undid them ({}) and kept their other changes staged.\n",
-                commits.lines().collect::<Vec<_>>().join(", ")
-            ));
-        } else {
-            head_note = Some(format!(
-                "lock: HEAD moved with locked changes; `lock check --base {old}` fails, so lock could not undo the commits.\n"
-            ));
-        }
-    }
+    let head_note = judge.head.undo()?;
 
-    if snapshot.field("index") != index_state(root).as_deref()
-        && let Ok(unknown) = judge.head.unknown_approvals("HEAD", &View::Index)
-        && !unknown.is_empty()
-    {
-        let mut args = vec!["--literal-pathspecs", "reset", "-q", "--"];
-        args.extend(unknown.iter().map(String::as_str));
-        git(root, &args)
-            .map_err(|error| format!("could not unstage approvals no person gave: {error}"))?;
+    if snapshot.field("index") != index_state(root).as_deref() {
+        let now = head::head(root)?;
+        let unknown = judge.head.unknown_approvals(now.as_deref(), &View::Index)?;
+        unstage(root, &unknown)?;
         undone.extend(unknown);
         undone.sort();
         undone.dedup();
     }
 
     // Whole-file locks, as the configuration listed them before the command.
-    let whole: Vec<String> =
-        parse_file_locks(snapshot.read(root, FILE_LOCKS)?.flatten().as_deref()).unwrap_or_default();
+    // A list that was broken before it takes no lock away; the last commit has them.
+    let whole = match parse_file_locks(snapshot.read(root, FILE_LOCKS)?.flatten().as_deref()) {
+        Ok(listed) => listed,
+        Err(_) => {
+            let list = committed(root, snapshot.field("head"), FILE_LOCKS)?;
+            parse_file_locks(list.as_deref())?
+        }
+    };
     // Locked files that the command moved or deleted, which lock brings back.
     let mut brought_back: Vec<String> = Vec::new();
     for path in &whole {
@@ -1595,7 +2090,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         };
         let now = fs::read(root.join(path)).ok();
         let (from, to) = (before.as_deref().map(hash), now.as_deref().map(hash));
-        if judge.allows(path, WHOLE_FILE, from.as_deref(), to.as_deref())
+        if judge.allows(path, WHOLE_FILE, from.as_deref(), to.as_deref())?
             || ask::expecting(root, path, WHOLE_FILE, to.as_deref())
         {
             continue;
@@ -1653,7 +2148,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         let old = match regions(path, &before_text) {
             Ok(old) => old,
             Err(error) => {
-                if judge.returned_to_head(path, now.as_deref()) {
+                if judge.returned_to_head(path, now.as_deref())? {
                     continue;
                 }
                 let (bytes, kept) = match now.as_deref() {
@@ -1693,7 +2188,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
                 .as_ref()
                 .and_then(|found| found.iter().find(|candidate| candidate.id == region.id));
             let to = next.map(|candidate| candidate.hash.as_str());
-            if judge.allows(path, &region.id, Some(&region.hash), to)
+            if judge.allows(path, &region.id, Some(&region.hash), to)?
                 || ask::expecting(root, path, &region.id, to)
             {
                 continue;
@@ -1759,21 +2254,31 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         let _ = git(root, &args);
     }
 
+    // What lock could not tell matters only when it put something back.
+    let doubts = judge.head.doubts;
+    let head_note = head_note.map(|note| {
+        if put_back.is_empty() && !doubts.is_empty() {
+            format!("{note}\nlock: {}", doubts.join("\nlock: "))
+        } else {
+            note
+        }
+    });
     if undone.is_empty() && put_back.is_empty() && broken.is_empty() && state_note.is_none() {
         return Ok(head_note);
     }
     let mut lines = Vec::new();
     if !put_back.is_empty() {
         lines.push(ask::put_back(&put_back, snapshot.requester()));
+        lines.extend(doubts.iter().map(|doubt| format!("lock: {doubt}")));
     }
     lines.extend(broken);
     if !undone.is_empty() {
         lines.push(format!(
             "lock: this command changed {}, which only a person may change, so lock put it back.{}",
             undone.join(", "),
-            if settings_kept {
+            if settings.kept {
                 " If the user changed the settings themselves while the command ran, nothing is lost: they can apply the change again with `lock approve` in their own terminal."
-            } else if husky_moved {
+            } else if settings.husky_moved {
                 " This looks like the setup of Husky. Ask the user to run it once themselves, for example with `npx husky`. After that, installing packages changes nothing here."
             } else {
                 ""

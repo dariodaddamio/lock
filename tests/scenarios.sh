@@ -1012,6 +1012,125 @@ refused() { out="$("$LOCK" check "$@" 2>&1)" && return 1; [ "${#out}" -gt 20 ]; 
 enter() { cd "$1" || exit 1; git config user.name tester; git config user.email t@example.com; git config core.autocrlf false; git config commit.gpgsign false; OROOT="$(pwd -W 2>/dev/null || pwd)"; }
 url() { printf 'file://%s%s' "${windows:+/}" "$OROOT"; }
 
+fresh; region B; git add -A; lose HEAD:app.ts
+check "read: a base file that git cannot read is refused" 'refused --staged && case "$out" in *app.ts*|*"$oid"*) true;; *) false;; esac'
+find_again; git checkout -q HEAD -- app.ts
+check "read: and passes when it is there again" '"$LOCK" check --staged >/dev/null'
+fresh; region B; lose HEAD:app.ts
+check "read: the same for the working tree" 'refused'
+fresh; region B; git add -A; lose HEAD^{tree}
+check "read: a base folder that git cannot read is refused" 'refused --staged'
+fresh; region B; git add -A; printf '%040d\n' 1 > .git/refs/heads/main
+check "read: a HEAD that points to no commit is refused" 'refused --staged && refused'
+printf 'nothing\n' > .git/refs/heads/main
+check "read: a HEAD that is damaged is refused" 'refused --staged && refused'
+out="$(act_hook PreToolUse 2>/dev/null)"
+check "read: and an agent command does not start" '[ -n "$out" ]'
+fresh; echo x > other.ts; git add -A; lose :other.ts; region B; git add app.ts; lose :app.ts
+check "read: a staged file that git cannot read is refused" 'refused --staged'
+fresh; rm -rf .git; git init -q -b main; git config user.name tester; git config user.email t@example.com; git add -A
+check "read: a repository without commits passes" '"$LOCK" check >/dev/null && "$LOCK" check --staged >/dev/null && "$LOCK" doctor 2>&1 | grep -q "2 locks in 2 files"'
+act git commit -qm first
+check "read: an agent may make the first commit" '[ -z "$out" ] && git rev-parse -q --verify HEAD >/dev/null'
+if [ -z "$windows" ]; then
+  fresh; split="$(printf 'two\nlines.ts')"; cp app.ts "$split"; save
+  edit 's/say A;/say B;/' "$split"
+  check "read: a file name with a line break does not hide a change" '! staged && save && ! ci HEAD~1'
+  fresh; step A B; for record in .locks/approvals/*.json; do mv "$record" "$(printf '.locks/approvals/two\nlines.json')"; done; save
+  cp -R .locks/approvals "$ONCE/named"; git rm -rqf .locks/approvals; region A; approve_tag B A; save; mkdir -p .locks/approvals; cp "$ONCE/named/"* .locks/approvals/; region B
+  check "read: nor does it hide that an approval was used" '! staged'
+else
+  pass=$((pass+2)); echo "ok   read: names with a line break (skipped on this OS)"
+fi
+swap() { region B; git add app.ts; git replace "$(git rev-parse HEAD:app.ts)" "$(git rev-parse :app.ts)"; }
+fresh; swap
+check "read: a replaced object does not change the base" 'refused --staged'
+fresh; git update-index --assume-unchanged app.ts; region B
+check "read: a file that git is told to skip is still compared" 'refused'
+
+runs() { ls .git/lock/runs 2>/dev/null | grep -v prepared; }
+block_hook() { forge_and_commit; rm -f .git/hooks/pre-commit; mkdir .git/hooks/pre-commit; }
+fresh; "$LOCK" install --git >/dev/null; git add -A; act block_hook
+check "moved: a commit is judged although another repair is in the way" 'unforged && [ -f .git/hooks/pre-commit ]'
+lose_base() { forge_and_commit; lose "HEAD~1:app.ts"; }
+fresh; act lose_base
+check "moved: a commit is undone although git cannot read the text before it" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
+check "moved: and lock keeps its copy until it could check" '[ -n "$(runs)" ]'
+out="$(act_hook PreToolUse 2>/dev/null)"
+check "moved: and the next agent command waits for that" 'case "$out" in *deny*) true;; *) false;; esac'
+find_again; out="$(act_hook PreToolUse 2>/dev/null)"
+check "moved: and goes on when git can read it again" '[ -z "$out" ] && grep -q "say A;" app.ts'
+spoil() { forge_and_commit; for m in .git/lock/runs/*/manifest.json; do echo >> "$m"; done; }
+fresh; act spoil
+check "moved: a commit is undone although the copy was changed" 'unforged'
+spoil_open() { forge; for m in .git/lock/runs/*/manifest.json; do echo >> "$m"; done; }
+fresh; act spoil_open
+check "moved: nor does an open approval count then" 'unforged'
+fresh; chat app.ts A B own; act save
+check "moved: an approved change is still committed" '[ -z "$out" ] && git show HEAD:app.ts | grep -q "say B;"'
+
+remote() { fresh; git checkout -qb topic; step A B; git checkout -q main; git clone -q "$@" "$(url)" "$ONCE/clone$ONCE_N"; git config receive.denyCurrentBranch ignore; enter "$ONCE/clone$ONCE_N"; }
+remote -c core.logAllRefUpdates=false
+act forge_and_push
+check "fetched: without reflogs a push does not vouch for its approval" 'unforged && case "$out" in *logAllRefUpdates*) true;; *) false;; esac'
+remote -c core.logAllRefUpdates=false
+act git merge -q origin/topic
+check "fetched: without reflogs a branch from the clone still merges" '[ -z "$out" ] && grep -q "say B;" app.ts'
+forge_on_remote() { git checkout -qb side; forge_and_commit; git push -q origin side; git checkout -q main; }
+remote -c core.logAllRefUpdates=false
+act forge_on_remote; act git merge -q origin/side
+check "fetched: nor does a push in an earlier command" 'unforged'
+remote; act git merge -q origin/topic
+check "fetched: a branch of a fresh clone merges without a question" '[ -z "$out" ] && grep -q "say B;" app.ts && [ -z "$(git status --porcelain)" ]'
+forge_and_unlog() { forge_and_commit; git push -q; rm -rf .git/logs/refs/remotes; }
+remote; act forge_and_unlog
+check "fetched: a removed reflog proves nothing" 'unforged'
+
+fresh; git worktree add -q -b linked "$ONCE/linked$ONCE_N" 2>/dev/null; enter "$ONCE/linked$ONCE_N"
+act forge_and_commit
+check "worktree: a forged commit in a linked worktree is undone" 'unforged && [ "$(git log --format=%s)" = start ]'
+chat app.ts A B own; act save
+check "worktree: an approved change is committed there" '[ -z "$out" ] && git show HEAD:app.ts | grep -q "say B;"'
+act git checkout -q --detach HEAD~1
+check "worktree: an agent may move HEAD there" '[ -z "$out" ] && grep -q "say A;" app.ts'
+fresh; git pack-refs --all; git worktree add -q -b linked "$ONCE/linked$ONCE_N" 2>/dev/null; git pack-refs --all; enter "$ONCE/linked$ONCE_N"
+act forge_and_commit
+check "worktree: the same with packed refs" 'unforged && [ "$(git log --format=%s)" = start ]'
+fresh; act git update-ref -d HEAD
+check "worktree: a branch that lost its commits gets them back" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
+fresh; rm -rf .git; git init -q -b main; enter .
+first() { region B; git add -A; git commit -qm first; }
+act first
+check "worktree: a first commit with a changed lock is undone" 'grep -q "say A;" app.ts && ! git rev-parse -q --verify HEAD >/dev/null'
+
+fresh; step A B; step B A; cp -R .locks/approvals "$ONCE/early"; git rm -rq .locks/approvals; save "clean up"; echo x > other.ts; save
+git clone -q --depth 2 "$(url)" "$ONCE/shallow$ONCE_N"; enter "$ONCE/shallow$ONCE_N"
+echo y > other.ts; save
+check "shallow: a commit without a locked change passes" 'ci HEAD~1 && staged'
+git checkout -qb topic; region B; mkdir -p .locks; cp -R "$ONCE/early" .locks/approvals; git add -A
+check "shallow: an approval that may be used is refused, with the way out" 'refused --staged && case "$out" in *"git fetch --unshallow"*) true;; *) false;; esac'
+save
+check "shallow: the same with a merge base that is there" 'refused --base origin/main && case "$out" in *"git fetch --unshallow"*) true;; *) false;; esac'
+git fetch -q --unshallow
+check "shallow: with the whole history the used approval is refused" 'refused --base origin/main && case "$out" in *unshallow*) false;; *) true;; esac'
+approve_tag A B; save
+check "shallow: and a new one counts" 'ci origin/main'
+fresh; git checkout -qb topic; step A B; echo z > z.ts; save; git checkout -q main; echo x > other.ts; save
+git clone -q --depth 1 --no-single-branch "$(url)" "$ONCE/shallow$ONCE_N"; enter "$ONCE/shallow$ONCE_N"; git checkout -q topic
+check "shallow: a missing merge base says how to fetch it" 'refused --base origin/main && case "$out" in *"git fetch --unshallow"*) true;; *) false;; esac'
+git fetch -q --unshallow
+check "shallow: and passes when it is fetched" 'ci origin/main'
+fresh; git checkout -q --orphan other; save
+check "shallow: a branch without a common commit says so" 'refused --base main && case "$out" in *"no commit in common"*) true;; *) false;; esac'
+
+fresh; step A B; mkdir -p .locks/approvals
+number=0; while [ $number -lt 2500 ]; do
+  number=$((number+1)); printf '{"version":2,"approval":"many-%s","lock":{"path":"none.ts","id":"tag"},"before":"%064d","after":"%064d"}\n' $number 1 2 > ".locks/approvals/many.$number.json"
+done
+save; region A; approve_tag B A; git add -A
+limited() { if [ -n "$windows" ]; then "$@"; else perl -e 'alarm 30; exec @ARGV' "$@"; fi; }
+check "many: a long history of approvals does not block the check" 'limited "$LOCK" check --staged >/dev/null 2>&1'
+
 plain_hook() { printf "$1" > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit; }
 doctor_says() { out="$("$LOCK" doctor 2>&1)"; case "$out" in *"$1"*) true;; *) false;; esac; }
 fresh; plain_hook '#!/bin/sh\necho lint\nexit 0\n'; "$LOCK" install --git >/dev/null; region B; git add -A
@@ -1068,6 +1187,19 @@ if [ -z "$windows" ]; then
   done
 else pass=$((pass+6)); echo "ok   paste: names with shell characters (skipped on this OS)"; fi
 
+only() { printf '%s' "$1" > .locks/approvals/only.json; git add -A; }
+for form in '{' '{"version":3,"path":"app.ts","id":"tag"}' '{"version":2,"lock":{"path":"app.ts","id":"tag"}}' '{"version":0,"approval":"x","lock":{"path":"app.ts","id":"tag"},"before":null,"after":null}' '{"version":2,"approval":"x","lock":{"path":"app.ts","id":"tag"},"before":5,"after":null}'; do
+  fresh; mkdir -p .locks/approvals; only "$form"
+  check "form: a commit with only $form is refused" 'refused --staged && case "$out" in *only.json*) true;; *) false;; esac && save && ! ci HEAD~1'
+done
+fresh; step A B; for record in .locks/approvals/*.json; do echo '{' > "$record"; done; git add -A
+check "form: so is a used approval that is broken later" 'refused --staged'
+git reset -q --hard; git rm -rqf .locks/approvals
+check "form: an approval may be removed" 'staged'
+fresh; mkdir -p .locks/approvals; printf '{' > .locks/approvals/only.json; git add -A; git commit -qm broken --no-verify; echo x > other.ts
+check "form: a broken approval that is already committed does not stop others" 'staged'
+fresh; rm -rf .git; git init -q -b main; enter .; mkdir -p .locks/approvals; only '{'
+check "form: the first commit is checked too" 'refused --staged'
 cd "$WORK" || exit 1; rm -rf "$ONCE"
 
 # On a failure, show the agent settings, which several checks depend on.

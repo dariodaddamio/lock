@@ -9,8 +9,8 @@ use crate::ask::{self, Ask};
 use crate::paths::{eq, relative, under};
 use crate::regions::{hash, regions, supports_markers, text_left};
 use crate::repo::{
-    APPROVALS, FILE_LOCKS, WHOLE_FILE, disk_approvals, enclosing_roots, find_root, git_dir,
-    parse_file_locks,
+    APPROVALS, FILE_LOCKS, WHOLE_FILE, disk_approvals, disk_locks, enclosing_roots, find_root,
+    git_dir, parse_file_locks, read_disk,
 };
 use crate::{guard, install, patch, pending, shell, watch};
 use serde_json::{Value, json};
@@ -832,7 +832,12 @@ pub(crate) fn canonical_existing(path: &Path) -> Option<PathBuf> {
 pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
     let git = git_dir(root);
     let common = common_dir(&git);
-    let mut dirs = vec![git.join("lock"), git.join("hooks"), common.join("hooks")];
+    let mut dirs = vec![
+        git.join("lock"),
+        git.join("hooks"),
+        common.join("hooks"),
+        common.join("lock").join("cloned"),
+    ];
     // Asking git costs a process on every edit, so it is only asked when some config
     // could move the hooks directory.
     if config_may_set_hooks_path(&git, &common)
@@ -1300,9 +1305,9 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
         return Ok(None);
     }
 
-    let whole_file = parse_file_locks(fs::read(root.join(FILE_LOCKS)).ok().as_deref())?
-        .iter()
-        .any(|locked| eq(locked, path));
+    // An edit to a file that lock cannot read could change locked text unseen.
+    read_disk(&root.join(path))?;
+    let whole_file = disk_locks(root)?.iter().any(|locked| eq(locked, path));
     // A file is marked only when it holds marker lines. A mention of `LOCKED:` elsewhere, such
     // as inside a string literal, locks nothing; a broken marker structure still counts.
     let marked = supports_markers(path)
@@ -1319,7 +1324,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
         )));
     }
 
-    let records = disk_approvals(root, Some(path))?;
+    let records = disk_approvals(root, Some(path), false)?;
     let mut blocked: Vec<Ask> = Vec::new();
     if whole_file {
         let from = before.map(|text| hash(text.as_bytes()));
