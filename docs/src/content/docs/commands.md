@@ -18,7 +18,7 @@ and `LOCK_TRACE` does nothing.
 | Command | What it does |
 | --- | --- |
 | `lock install [--git] [--claude] [--codex] [--cursor]` | Adds the hooks to this clone, and updates hooks from an older `lock`. `--git` is the commit check. With no options, it adds all four. Outside a git repository it does nothing and exits with 0. |
-| `lock doctor` | Checks that `lock` guards this clone, and changes nothing. It prints a PASS, WARN, or FAIL line for each check, and a fix under each WARN and FAIL. |
+| `lock doctor` | Checks that `lock` guards this clone, and changes nothing. It prints a PASS, WARN, or FAIL line for each check, and a fix under each WARN and FAIL. A hook in a form that it does not know is a FAIL with the words "not verified". |
 | `lock uninstall` | Removes the hooks that `lock install` added. The markers and `.locks/` stay. It runs only for a person at a terminal. |
 
 For an agent without a hook file in the repository, `lock doctor` looks in your user

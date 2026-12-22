@@ -17,7 +17,7 @@ holds the changed text. These cases remain:
 | [An agent without working hooks](#changes-that-the-commit-check-catches) | No | Yes | Yes |
 | [A commit with `--no-verify`, or in a clone without the commit check](#changes-that-only-ci-or-a-review-catches) | An agent's own is undone; yours is not | No | Yes |
 | [A different program named `lock`](#changes-that-only-ci-or-a-review-catches) | No | No | Yes |
-| [A push inside an agent command](#changes-that-only-ci-or-a-review-catches) | The local commit is undone, the push is not | No | Yes, in a pull request |
+| [A push inside an agent command](#changes-that-only-ci-or-a-review-catches) | The local commit is undone, the push is not | No | Yes, in a pull request; with a forged approval, code owner review only |
 | [A forged approval](#changes-that-only-ci-or-a-review-catches) | During a tool call | No | Code owner review only |
 
 What this page says about how Codex and Cursor treat a hook comes from `lock`'s own source
@@ -42,9 +42,11 @@ such a command when the agent's turn ends instead of right after it runs.
 **An attack on `lock`'s own copies.** While a command runs, `lock` keeps copies of the
 files that the command may change in the git directory, where the command could change
 them too. So it keeps a fingerprint of each copy in your system's temp folder. When a
-copy and its fingerprint do not match, `lock` puts locked text back to the last commit
-instead of trusting the copy. A command that rewrites both, or deletes both, is not
-caught when it runs.
+copy and its fingerprint do not match, `lock` does not trust the copy. It undoes commits
+that no approval covers, drops approvals that are not committed yet, and puts locked text
+back to the last commit. That includes your own approved change if you had not committed
+it. `lock approve` offers it to you again. A command that rewrites both, or deletes both,
+is not caught when it runs.
 
 ## Changes that only CI or a review catches
 
@@ -58,15 +60,20 @@ PATH, `lock` does not notice, and that program can let every change through.
 `lock doctor` prints the path of the `lock` that your shell runs. CI downloads its own.
 
 **A push inside an agent command.** `lock` undoes the local commit after the command, but
-the pushed commit stays on the remote. A
-[required `locks` check](/lock/team/#2-run-the-check-in-ci) keeps a pull request with that
-commit from being merged. A push straight to an unprotected branch lands, so
-[stop direct pushes](/lock/team/#3-require-a-review-of-each-approval) to your main branch
-as well.
+the pushed commit stays on the remote. When the commit has no approval, a
+[required `locks` check](/lock/team/#2-run-the-check-in-ci) keeps the pull request from
+being merged. When it brings a forged approval, CI accepts it, because CI trusts the file.
+Then only a [code owner who reviews `.locks/`](/lock/team/#3-require-a-review-of-each-approval)
+can stop it. A push straight to an unprotected branch lands in both cases, so stop direct
+pushes to your main branch as well.
 
 **A forged approval.** An approval is a plain file. `lock` deletes one that appears during
 a tool call. If the same call also commits it, `lock` undoes the commit, unless a person
-gave that approval in this clone or it was fetched from a remote branch. But a leftover
+gave that approval in this clone or it was fetched from a remote branch. git's reflog
+says whether a remote branch was fetched. Without a reflog, `lock` trusts only the remote
+branches that it found when it first ran in the clone. Any other approval counts as
+unknown, and `lock` tells you to run the command yourself, or to turn reflogs on with
+`git config core.logAllRefUpdates true` before the next fetch. But a leftover
 process can write one, or can fake a terminal and run `lock approve`. An agent that sends
 an approval through a remote branch, or fakes a remote branch in the git directory, is not
 caught either. The commit check and CI accept such an approval, because it looks like
@@ -94,18 +101,36 @@ change to the hooks folder is undone. So an agent that commits a changed hook wi
 `--no-verify` keeps that change. You see it in the pull request, and CI still checks the
 locked text.
 
+## When lock cannot tell
+
+`lock` refuses or puts back what it cannot check, and says why:
+
+- **git cannot read a file or a commit.** The check fails, and agent commands do not
+  start. `git fsck` shows what is missing.
+- **The clone is shallow.** `lock` cannot see whether an approval was used before the
+  commits that the clone has. A commit that needs an approval is refused until you run
+  `git fetch --unshallow`. A commit without a locked change passes.
+- **A check after a command fails.** `lock` goes back to the commit from before the
+  command. If that fails too, it keeps its copy, and no agent command starts until the
+  check works. The message names the files to delete if you want to give up on it.
+- **`lock` cannot undo a commit**, for example on a branch without a common history. The
+  commit stays, but agents cannot commit on top of it or take its locked text. You can
+  approve the change with `lock approve --base`.
+
 ## Tools that conflict with lock
 
 **Husky 9.** Husky generates its hooks in `.husky/_`, points `core.hooksPath` there, and
 runs the scripts that you write in `.husky`. `lock install` adds its check as the first
 command of `.husky/pre-commit`. Commit that file. If you put `lock check --staged` there
-yourself, `lock install` and `lock doctor` accept it. Version 0.3.6 does neither, and
+yourself, `lock install` and `lock doctor` accept it when nothing but comments and `set -e`
+comes before it. Version 0.3.6 does neither, and
 writes to a file that Husky replaces.
 
 - Run `npx husky`, or the install command of your package manager, once yourself in each
   clone. `lock` cannot tell this first setup from an agent that moves the hooks, so it
   undoes the setup when an agent runs it. After that, an agent can install packages.
 - When a new version of Husky generates different files, run that installation yourself too.
+  `lock doctor` knows the files of Husky 9.0.1 to 9.1.7, and reports others as not verified.
 - An agent can edit the scripts in `.husky`, but in `pre-commit` it cannot change the check
   or anything before it. It cannot change `~/.config/husky/init.sh` either, because
   `HUSKY=0` in that file turns all hooks off.
