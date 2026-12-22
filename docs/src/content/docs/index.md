@@ -80,9 +80,11 @@ If git ignores one of the hook files, `lock install` warns you and prints the
 
 ### 3. Restart the agent and trust the hooks
 
-An agent looks for `lock` on the PATH that it had when it started, so restart any agent
-that was open during the installation, from a terminal where `lock --version` works. Then
-let it run the hooks:
+An agent looks for `lock` on the PATH that it had when it started. If the installation
+changed your PATH, restart each agent that was open, from a terminal where
+`lock --version` works. Restart Codex and Cursor in any case, because a session that is
+already running does not know the new hooks. Claude Code loads them into a running session.
+Then let the agent run the hooks:
 
 | Agent | What you do once |
 | --- | --- |

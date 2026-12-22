@@ -13,8 +13,9 @@ If the change is still there, run `lock doctor`. A PASS on its sample edit shows
 the agent to change the locked text with its edit tool. If that edit goes through, these
 are the usual causes:
 
-- The agent was already running when you ran `lock install`. Restart it. Until it runs
-  the hooks, only the commit check stops its edits.
+- Codex or Cursor was already running when you ran `lock install`. Restart it. Until it
+  runs the hooks, only the commit check stops its edits. Claude Code loads the hooks into a
+  running session.
 - The agent does not find `lock` on its PATH. Start the agent from a shell where
   `lock --version` works.
 - The agent does not trust the folder or the hooks yet. Accept the folder trust
