@@ -2,13 +2,15 @@
 title: How it works
 ---
 
-`lock` checks each change to locked text at five points:
+This page explains how `lock` notices a change to locked text and what it does with it,
+so that you can tell which check caught a change and what it costs in time. `lock`
+checks each change at five points:
 
 | When | What lock checks | What happens to an unapproved change |
 | --- | --- | --- |
 | Before an agent edit | The edit, applied to the file in memory | The edit is refused, and nothing is written. |
 | Around any other agent tool call, such as a shell command or an MCP tool | Each locked file, the lock configuration, the agent settings, and git's `core.hooksPath`, before and after the call, including when the host reports failure | The change is put back, and the agent is told why. |
-| At the end of a turn | Each command that the agent ran in the background | The locked text is put back, and you are told. |
+| At the end of a turn | Each command that the agent ran in the background | The locked text is put back. Claude Code and Codex show you a message; Cursor cannot, so `lock` stays quiet there. |
 | Before a commit | Each locked change in the commit | The commit is refused until you approve the change. |
 | In CI | Each locked change since the base branch | The check fails. |
 
@@ -69,14 +71,19 @@ them off, plugins and `env` in Claude Code's settings, hook lines in Codex's
 `include` sections in a git config. Anything else, such as `core.autocrlf` or the
 model, is never judged or put back.
 
+Three hook files in the repository follow a stricter rule. An agent cannot change
+`.codex/hooks.json`, `.cursor/hooks.json`, or `.claude/settings.local.json` at all, even
+to add a hook that has nothing to do with `lock`. You edit those files yourself. In
+`.locks/`, an agent can add a path to `files.json` and nothing else.
+
 `lock` cannot tell whether a change to those settings came from the command or from
 you, in your own terminal, while the command ran. So it puts the change back but
 keeps it: `lock approve` shows it, and a yes writes your version back.
 
-A snapshot whose agent has exited, or whose foreground command started more than
-30 minutes ago (longer than any host lets one run), belongs to a call that has
-ended. `lock approve` removes those first, so it does not wait for agents that are
-no longer working. `lock`'s own
+The copies that `lock` makes before a call are its snapshot of that call. A snapshot
+whose agent has exited, or whose foreground command started more than 30 minutes ago,
+is treated as belonging to a call that has ended. `lock approve` removes those first,
+so it does not warn you about agents that are no longer working. `lock`'s own
 state in `.git/lock/`, such as open in-chat approval prompts, and the git hooks
 folder work the same way: a command's change to them is undone before the command
 is judged. A command that changes the commit hook in any way, commits locked text
@@ -96,31 +103,38 @@ through.
 
 ## Speed and size
 
-Each hook is a short process that starts, checks, and exits. These are the medians
-of 40 runs on GitHub's hosted runners, in a generated repository with 10,000 files
-and 300 locks. The [CI benchmark](https://github.com/dariodaddamio/lock/blob/main/.github/workflows/ci.yml)
-measures them again on each push to the main branch, and it also measures repositories
-with 10 and 1,000 files.
+Each hook is a short process that starts, checks, and exits. These are the medians of
+40 runs on GitHub's hosted runners, from the [CI benchmark](https://github.com/dariodaddamio/lock/actions/workflows/ci.yml)
+of December 17, 2026. It generates three repositories: 10 files with 1 lock, 1,000 files
+with 30 locks, and 10,000 files with 300 locks. CI measures them again on each push to
+the main branch.
 
-| Step | Linux | macOS | Windows |
-| --- | --- | --- | --- |
-| Before an edit, inside or outside a locked region | 1 ms | 4 ms | 7 ms |
-| Before a shell command | 74 ms | 181 ms | 405 ms |
-| After a shell command | 9 ms | 34 ms | 139 ms |
-| The commit check | 10 ms | 77 ms | 190 ms |
+| Step | Repository | Linux | macOS | Windows |
+| --- | --- | --- | --- | --- |
+| Before an edit, inside or outside a locked region | Any of the three | 1 ms | 5 to 8 ms | 8 to 9 ms |
+| Before a shell command | 10 files | 27 ms | 100 ms | 204 ms |
+| | 1,000 files | 78 ms | 233 ms | 509 ms |
+| | 10,000 files | 522 ms | 1,160 ms | 3,369 ms |
+| After a shell command | 10 files | 2 ms | 15 ms | 39 ms |
+| | 1,000 files | 3 ms | 21 ms | 42 ms |
+| | 10,000 files | 5 ms | 26 ms | 61 ms |
+| The commit check | 10 files | 9 ms | 104 ms | 206 ms |
+| | 1,000 files | 12 ms | 97 ms | 229 ms |
+| | 10,000 files | 39 ms | 155 ms | 438 ms |
 
-An edit is checked in memory, so its time does not grow with the repository. The
-check before a shell command copies locked files that differ from HEAD, so its
-time grows with how many of those files have local edits. The commit check reads
-only the files that the commit changes.
+An edit is checked in memory, so its time does not grow with the repository. The check
+before a shell command does grow: it asks git which files hold locks in the working tree,
+the index, and HEAD, and then reads each of them. The commit check compares only the
+files that the commit changes, but it also searches the working tree for `LOCKED:` in
+file types that cannot hold markers, so its time grows a little too.
 
-These runners are shared machines, so a number can move by a third from one run
-to the next. To measure your own machine, run
-`python3 tests/bench.py <path to lock>`.
+These runners are shared machines, and the same step can take twice as long in one run
+as in another. To measure your own machine, build `lock` from a clone of its repository
+and run `python3 tests/bench.py target/release/lock`.
 
-A check that takes longer than 50 seconds is treated like any other error, and
-the tool call is blocked, because a host that waits too long for a hook runs the
-call anyway.
+A check before a tool call that takes longer than 50 seconds blocks the call, like any
+other error. `lock` sets its own limit because Claude Code runs the call anyway when a
+hook times out.
 
 ### Many agents in one repository
 
@@ -132,19 +146,27 @@ made the copy, and makes the copy again if something did. A check waits at most
 40 seconds for its turn. If it still has none, the call is blocked with a message
 that another agent's check is running, and running the call again is safe.
 
-A call that another hook blocks, or that is interrupted, never reports back, so
-its snapshot stays until the agent's turn ends, or six hours at most. Each check
-verifies a few of these snapshots, the ones verified longest ago, so their number
-does not slow every check down. The end of each turn verifies all of them.
+A call that another hook blocks, or that is interrupted, never reports back, so its
+snapshot stays until the agent's turn ends or until a later check finds that it has
+expired. Each check verifies four of these snapshots, the ones verified longest ago, so
+their number does not slow every check down. The end of each turn verifies all of them.
+
+| Limit | Value | Where it is set |
+| --- | --- | --- |
+| Time for one check before a tool call | 50 seconds | Fixed in `lock` |
+| Wait for another agent's check | 40 seconds | Fixed in `lock` |
+| Age at which a foreground command's snapshot expires | 30 minutes | Fixed in `lock` |
+| Age at which a background command's snapshot expires | 6 hours, or 30 minutes if `lock` could not identify the agent's process | Fixed in `lock` |
+| Snapshots verified in each check before a call | 4 | Fixed in `lock` |
 
 To see where a check spends its time, set `LOCK_TRACE=1`: each hook then prints
 the time of each step to stderr.
 
 | Size | |
 | --- | --- |
-| Installed binary | 0.75 to 0.9 MB |
-| What the installer downloads | 350 to 480 KB, depending on your system |
-| Dependencies | Two |
-| Memory while it runs | About 5 MB |
+| Installed binary | 0.95 to 1.3 MB in version 0.3.6, depending on your system |
+| What the installer downloads | 460 to 600 KB in version 0.3.6, depending on your system |
+| Direct dependencies | Three Rust crates: `fs2`, `serde_json`, and `sha2` |
+| Memory while it runs | About 4.4 MB for the check before an edit, measured on Linux |
 | An approval record | About 350 bytes |
-| Copies while an agent command runs | One of each locked file that differs from HEAD, in `.git/lock/`, removed when the agent's turn ends |
+| Copies while an agent command runs | One of each locked file that differs from HEAD, in `.git/lock/`, removed when the command ends, or at the end of the turn for a background command |
