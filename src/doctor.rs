@@ -434,7 +434,7 @@ fn canary_check(root: &Path, locks: &repo::Locks) -> Check {
         ),
         Ok(_) => Check::fail(
             format!("Canary: an agent's edit to {target} would be allowed"),
-            "The hook does not guard this file. Run `lock install` and restart your agent.",
+            "The hook does not guard this file. Run `lock install`, then restart Codex or Cursor if you use them.",
         ),
         Err(error) => Check::fail(
             format!("Canary: the hook could not check an edit to {target}: {error}"),

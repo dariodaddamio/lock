@@ -409,15 +409,30 @@ pub(crate) fn ignored_warning(files: &[String]) -> String {
     text
 }
 
-/// What the person does next, in the order that matters. A session that started before
-/// `lock install` never ran the hooks, so only the commit check guards it.
+/// What the person does next, in the order that matters. Claude Code watches its
+/// settings files and loads new hooks into a running session. A Codex or Cursor session
+/// that started before `lock install` never ran the hooks, so only the commit check
+/// guards it.
 pub(crate) fn next_steps(agents: &[&str], on_path: Option<&Path>) -> String {
     let mut steps: Vec<String> = Vec::new();
     if !agents.is_empty() {
-        steps.push(
-            "Restart any agent that was already running in this repository. A session that\n     started before lock install runs no hooks, so its edits are NOT guarded until you\n     restart it. Only the commit check stops them."
-                .into(),
-        );
+        let others: Vec<&str> = agents
+            .iter()
+            .copied()
+            .filter(|agent| *agent != "Claude Code")
+            .collect();
+        if !others.is_empty() {
+            steps.push(format!(
+                "Restart {} if it was already running in this repository. A session that\n     started before lock install runs no hooks, so its edits are NOT guarded until you\n     restart it. Only the commit check stops them.",
+                others.join(" or ")
+            ));
+        }
+        if others.len() < agents.len() {
+            steps.push(
+                "Claude Code loads the hooks into a session that is already running. Restart it\n     only if it did not have lock on its PATH when it started."
+                    .into(),
+            );
+        }
         let mut trust = String::from("Trust the hooks once:");
         for agent in agents {
             trust.push_str(match *agent {

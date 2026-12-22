@@ -140,7 +140,13 @@ fn install_ends_with_next_steps() {
     let dir = marked_repo();
     let out = text(&lock(&dir, &["install"]));
     assert!(out.contains("Next steps"), "{out}");
-    assert!(out.contains("Restart any agent"), "{out}");
+    assert!(out.contains("Restart Codex or Cursor"), "{out}");
+    assert!(out.contains("Claude Code loads the hooks"), "{out}");
+    let claude = text(&lock(&dir, &["install", "--claude"]));
+    assert!(!claude.contains("NOT guarded"), "{claude}");
+    let codex = text(&lock(&dir, &["install", "--codex"]));
+    assert!(codex.contains("Restart Codex if"), "{codex}");
+    assert!(!codex.contains("Claude Code loads"), "{codex}");
     assert!(out.contains("NOT guarded"), "{out}");
     assert!(out.contains("/hooks"), "{out}");
     assert!(out.contains("lock doctor"), "{out}");
