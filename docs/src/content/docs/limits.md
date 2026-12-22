@@ -15,7 +15,6 @@ holds the changed text. These cases remain:
 | --- | --- | --- | --- |
 | [A process that outlives the agent's turn](#changes-that-the-commit-check-catches) | No | Yes | Yes |
 | [An agent without working hooks](#changes-that-the-commit-check-catches) | No | Yes | Yes |
-| [A shell command in a file with a broken marker](#changes-that-the-commit-check-catches) | No | Yes, if the last commit has the marker intact | Yes |
 | [A commit with `--no-verify`, or in a clone without the commit check](#changes-that-only-ci-or-a-review-catches) | An agent's own is undone; yours is not | No | Yes |
 | [A different program named `lock`](#changes-that-only-ci-or-a-review-catches) | No | No | Yes |
 | [A push inside an agent command](#changes-that-only-ci-or-a-review-catches) | The local commit is undone, the push is not | No | Yes, in a pull request |
@@ -39,10 +38,6 @@ and when the hooks changed and you have not reviewed them yet.
 
 **A failed command in Codex.** Codex has no event for a failed tool call, so `lock` checks
 such a command when the agent's turn ends instead of right after it runs.
-
-**A broken marker.** `lock` refuses edit tools on a file with a [broken marker](/lock/markers/#when-a-marker-is-broken),
-but it cannot put back what a shell command changes there, because it does not know where
-the region starts and ends.
 
 **An attack on `lock`'s own copies.** While a command runs, `lock` keeps copies of the
 files that the command may change in the git directory, where the command could change
