@@ -91,6 +91,11 @@ prove who approved. A code owner who reviews `.locks/` can catch it by asking th
 state, such as `git checkout` or `git stash`, is not undone. So an agent can discard your
 uncommitted edit to locked text, as it can with any other file.
 
+**Commits that you fetch.** When an agent pulls, `lock` compares the text before the pull
+with the text after it. If somebody else changed locked text in one commit and took it back
+in a later one, the pull is kept. CI checks each commit of a pull request, so such commits
+do not reach a branch that requires the check.
+
 **A merge or rebase that you started.** While a merge or a rebase that stopped on a
 conflict before the agent's tool call is still in progress, `lock` does not undo changes
 to locked text, and the commit check judges the result. The same is true for a merge that
@@ -114,14 +119,19 @@ locked text.
 
 - **git cannot read a file or a commit.** The check fails, and agent commands do not
   start. `git fsck` shows what is missing.
+- **A commit of a branch has broken markers or a broken `.locks/files.json`.** `lock check
+  --base` cannot check that commit, also when a later one repairs it. Combine the two
+  commits, for example with `git rebase -i`.
+- **A file name in `.locks/` is not valid UTF-8.** `lock` cannot name it, so the check and
+  agent commands stop until you rename the file.
 - **The clone is shallow.** `lock` cannot see whether an approval was used before the
   commits that the clone has. A commit that needs an approval is refused until you run
   `git fetch --unshallow`. A commit without a locked change passes.
 - **A check after a command fails.** `lock` goes back to the commit from before the
   command. If that fails too, it keeps its copy, and no agent command starts until the
   check works. The message names the files to delete if you want to give up on it.
-- **`lock` cannot undo a commit**, for example on a branch without a common history. The
-  commit stays, but agents cannot commit on top of it or take its locked text. You can
+- **`lock` does not undo a commit**, for example on a branch without a common history, or on
+  a branch that was there before the agent checked it out. The commit stays, but agents cannot commit on top of it or take its locked text. You can
   approve the change with `lock approve --base`.
 
 ## Tools that conflict with lock

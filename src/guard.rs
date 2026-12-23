@@ -3,7 +3,7 @@
 //! point the commit hook somewhere else. An agent may edit these files, but it may not
 //! use them to turn hooks off.
 
-use crate::paths::{eq, slash, under};
+use crate::paths::{eq, plain, under};
 use crate::repo::{feed, git_text};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -91,8 +91,7 @@ fn normal(path: &Path) -> String {
         Some(dir.join(path.file_name()?))
     });
     let path = resolved.as_deref().unwrap_or(path);
-    let text = slash(&path.to_string_lossy());
-    let text = text.strip_prefix("//?/").unwrap_or(&text).to_string();
+    let text = plain(path);
     if cfg!(windows) {
         text.to_ascii_lowercase()
     } else {
