@@ -86,8 +86,9 @@ After you approve, tell the agent to retry the same edit, or to run the same com
 again.
 
 **When `lock approve` refuses to start.** It needs a person at a terminal. With piped
-input, or where the `CI` variable is set, it stops with this message, and an agent's
-shell command that contains `lock approve` is refused before it runs:
+input, or where the `CI` variable is set, it stops with this message. An agent's shell
+command that starts `lock approve` is refused before it runs. A command that only mentions
+the words, such as a search or a commit message, runs:
 
 ```text
 lock: lock approve needs a person at an interactive terminal; it never runs in CI or from piped input

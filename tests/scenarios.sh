@@ -1318,6 +1318,69 @@ check "hooks: an agent hook that cannot block is not verified" '[ $good = 0 ] &&
 "$LOCK" install >/dev/null; edit 's/^\{/{ "disableAllHooks": true,/ if $. == 1' .claude/settings.json
 check "hooks: nor are agent hooks that are turned off" 'doctor_says "FAIL  .claude/settings.json"'
 
+json() { printf '%s' "$1" | perl -0pe 's/([\\"])/\\$1/g; s/\n/\\n/g'; }
+shell_call() { printf '{"cwd":"%s","session_id":"words","tool_use_id":"w","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"command":%s}}' "$OROOT" "$1" "$2" | "$LOCK" hook "${3:-claude}"; }
+starts() { [ -z "$(shell_call Bash "\"$(json "$1")\"")" ]; }
+fresh
+while IFS= read -r line; do
+  text="$(printf '%b' "$line")"; out="$text"
+  check "command: only mentions it: $line" 'starts "$text"'
+done <<'LIST'
+rg "lock approve" docs
+rg -n 'lock uninstall' README.md | head
+grep -rn lock docs | grep approve
+git commit -m "Say how lock approve works, and lock uninstall"
+git log --grep='lock approve'
+echo lock approve
+echo "run \\`lock approve\\` yourself"
+cat <<'EOF' > notes.md\nlock approve tag\nEOF
+lock check && echo approve
+lock list # then lock approve
+ls lock approve
+cat lock.md; echo uninstall
+python3 -c "print('lock approve')"
+npm uninstall lock
+LIST
+while IFS= read -r line; do
+  text="$(printf '%b' "$line")"; out="$text"
+  check "command: is refused: $line" '! starts "$text"'
+done <<'LIST'
+lock approve tag
+lock uninstall
+cd src && lock approve
+yes | lock approve tag
+/usr/local/bin/lock approve
+lock.exe approve
+C:\\tools\\lock.exe approve
+"lock" 'approve' tag
+lo\\ck approve
+lock \\\napprove tag
+LOG=1 lock approve
+env LOG=1 lock approve
+sudo -u me lock approve
+command lock approve
+timeout 5 lock approve
+echo tag | xargs lock approve
+2>/dev/null lock approve
+if true; then lock uninstall; fi
+(lock approve)
+{ lock approve; }
+echo "$(lock approve tag)"
+echo `lock approve tag`
+bash -c "lock approve tag"
+sudo sh -lc 'cd src; lock approve'
+eval "lock approve tag"
+script -qc "lock approve tag" /dev/null
+script -q /dev/null lock approve tag
+bash <<'EOF'\nlock approve tag\nEOF
+echo "lock approve tag" | sh
+cat <<EOF\n$(lock approve tag)\nEOF
+powershell -Command "lock approve tag"
+LIST
+check "command: a list of arguments is read the same way" '[ -z "$(shell_call shell "[\"bash\",\"-lc\",\"rg \u0027lock approve\u0027 docs\"]" codex)" ] && [ -n "$(shell_call shell "[\"bash\",\"-lc\",\"lock approve tag\"]" codex)" ] && [ -n "$(shell_call shell "[\"lock\",\"approve\"]" codex)" ]'
+code() { printf '{"cwd":"%s","session_id":"words","tool_use_id":"w","hook_event_name":"PreToolUse","tool_name":"exec","tool_input":"%s"}' "$OROOT" "$(json "$1")" | "$LOCK" hook codex; }
+check "command: so is a script that starts commands" '[ -z "$(code "await tools.exec_command({cmd: \"rg \u0027lock approve\u0027 docs\"})")" ] && [ -n "$(code "await tools.exec_command({cmd: \"lock approve tag\"})")" ] && [ -n "$(code "run([\"lock\", \"approve\"])")" ]'
+
 pasted() {
   line="$(printf '%s\n' "$out" | sed -n 's/^.*`\(lock approve .*\)`.*$/\1/p' | head -n 1)"
   # shellcheck disable=SC2329
