@@ -1083,6 +1083,27 @@ hide() { broken_file B; printf '/* LOCKED: other START */\n' > other.ts; git add
 fresh; act hide
 check "broken: broken files do not stop the way back to the last commit" 'grep -q "say A;" app.ts && grep -q "say A;" data.json && grep -q data.json .locks/files.json'
 
+entry() { git ls-files -s -- "$1"; }
+partly() { fresh; edit 's/top/staged/' app.ts; git add app.ts; edit 's/staged/later/' app.ts; staged_before="$(entry app.ts)"; }
+partly; act git mv app.ts moved.ts
+check "index: a move is undone and what was staged before stays staged" '[ "$(entry app.ts)" = "$staged_before" ] && grep -q "^later" app.ts && git show :app.ts | grep -q "^staged" && [ -n "$out" ]'
+partly; act git rm -qf app.ts
+check "index: the same for a deletion" '[ "$(entry app.ts)" = "$staged_before" ] && grep -q "^later" app.ts'
+partly; act rm app.ts
+check "index: a deletion that git does not know leaves the index alone" '[ "$(entry app.ts)" = "$staged_before" ]'
+partly; act sh -c 'git mv app.ts moved.ts; git commit -qm moved'
+check "index: the same when the command committed the move" '[ "$(entry app.ts)" = "$staged_before" ] && [ "$(git log --format=%s)" = start ]'
+fresh; echo x > data.json; printf 'say A;\n' > data.json; git rm -q --cached data.json; act sh -c 'git add data.json; git mv data.json moved.json'
+check "index: a file that was not staged before is not staged now" '[ -z "$(entry data.json)" ] && grep -q "say A;" data.json'
+fresh; cp app.ts new.ts; git add -N new.ts; act git rm -qf new.ts
+check "index: a file that was only announced to git is so again" 'grep -q "say A;" new.ts && git diff --name-only | grep -q new.ts && [ -z "$(git diff --cached --name-only)" ]'
+fresh; cp app.ts '[ab]*.ts'; save; echo x > b.ts; echo x > a1.ts; git add b.ts a1.ts; act git rm -qf --cached ':(literal)[ab]*.ts'; act rm '[ab]*.ts'
+check "index: a name that git reads as a pattern unstages nothing else" '[ -n "$(entry b.ts)" ] && [ -n "$(entry a1.ts)" ]'
+fresh; cp app.ts 'a[1].ts'; save; echo x > a1.ts; git add a1.ts; act git mv 'a[1].ts' moved.ts
+check "index: also when such a file was moved" '[ -n "$(entry a1.ts)" ] && [ -f "a[1].ts" ] && [ -z "$(git diff --cached --name-only -- ":(literal)a[1].ts")" ]'
+hold_index() { git mv app.ts moved.ts; : > .git/index.lock; }
+partly; act hold_index; rm -f .git/index.lock
+check "index: when git cannot restore it, the message says so" 'grep -q "^later" app.ts && case "$out" in *"could not put back what was staged"*) true;; *) false;; esac'
 unlist() { list ""; echo B > data.json; rm -rf .git/lock; }
 fresh; act unlist
 check "broken: a command that drops a whole-file lock and lock's state gets the lock back" 'grep -q "say A;" data.json && grep -q data.json .locks/files.json && "$LOCK" check >/dev/null'

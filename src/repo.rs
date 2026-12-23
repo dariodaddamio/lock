@@ -131,6 +131,33 @@ fn nul_paths(bytes: &[u8]) -> Result<Vec<String>, String> {
     }
 }
 
+/// The index entries of these files, each as `<mode> <object> <stage>` and its path. `index`
+/// is another index file than the one that git uses.
+pub fn index_entries(
+    root: &Path,
+    index: Option<&Path>,
+    paths: &[String],
+) -> Result<Vec<(String, String)>, String> {
+    let mut command = git_command(root);
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let output = command
+        .args(["--literal-pathspecs", "ls-files", "-s", "-z", "--"])
+        .args(paths)
+        .output()
+        .map_err(|error| format!("could not run git: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let listed = String::from_utf8_lossy(&output.stdout);
+    Ok(listed
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\t'))
+        .map(|(entry, path)| (entry.to_string(), path.to_string()))
+        .collect())
+}
+
 /// A file in the working tree, or `None` when there is none at this path. A file that is
 /// there and cannot be read is an error.
 pub fn read_disk(path: &Path) -> Result<Option<Vec<u8>>, String> {
