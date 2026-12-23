@@ -13,8 +13,9 @@ If the change is still there, run `lock doctor`. A PASS on its sample edit shows
 the agent to change the locked text with its edit tool. If that edit goes through, these
 are the usual causes:
 
-- The agent was already running when you ran `lock install`. Restart it. Until it runs
-  the hooks, only the commit check stops its edits.
+- Codex or Cursor was already running when you ran `lock install`. Restart it. Until it
+  runs the hooks, only the commit check stops its edits. Claude Code loads the hooks into a
+  running session.
 - The agent does not find `lock` on its PATH. Start the agent from a shell where
   `lock --version` works.
 - The agent does not trust the folder or the hooks yet. Accept the folder trust
@@ -49,9 +50,14 @@ Check these in order:
   `.locks/approvals/` is untracked, stage it by name with `git add` and commit again.
 - The text may have changed after you approved it. An approval covers one exact change, so
   run `lock approve` again, and stage the file together with the new approval.
-- The approval may have a file name that was used before. If the locked text now matches a version that an earlier approval already led to, `lock`
-  counts the new approval as used up.
-  [How long an approval lasts](/lock/using/#how-long-an-approval-lasts) says what to do.
+- An earlier commit of the branch may have changed the lock too. The check looks at each
+  commit and names the one it means. See
+  [Team setup](/lock/team/#on-a-pull-request).
+- The approval may be used up. An approval that an earlier commit contains does not count
+  again, also when the text returns to a version that you approved before. Run
+  `lock approve` again for the new change.
+- `lock` may be too old to read the approval. If the message names a file that ends in
+  `update-lock-to-read.json`, run `lock update`.
 
 ### What happens when locked text is moved or renamed?
 

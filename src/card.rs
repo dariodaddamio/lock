@@ -14,6 +14,9 @@ pub struct Change<'a> {
     pub id: &'a str,
     pub before: &'a str,
     pub after: Option<&'a str>,
+    /// What the file still holds without the lock, when `after` is `None` and the change
+    /// takes only the lock away: the whole file, or the text of the region.
+    pub stays: Option<&'a str>,
     /// The lines of the region in the file, counted from 1.
     pub lines: Option<(usize, usize)>,
     /// The note on the lock's START marker.
@@ -111,22 +114,30 @@ fn plural(count: usize, word: &str) -> String {
     }
 }
 
+fn counts(before: &str, after: &str) -> Option<String> {
+    let (removed, added) = changed_lines(before, Some(after));
+    match (removed.len(), added.len()) {
+        (0, 0) => None,
+        (r, a) if r == a => Some(format!("{} changed", plural(r, "line"))),
+        (0, a) => Some(format!("{} added", plural(a, "line"))),
+        (r, 0) => Some(format!("{} removed", plural(r, "line"))),
+        (r, a) => Some(format!("{} removed, {a} added", plural(r, "line"))),
+    }
+}
+
 /// "1 line changed", "2 lines added", "3 lines removed, 1 added".
 pub fn summary(change: &Change) -> String {
-    if change.after.is_none() {
-        return if change.id == WHOLE_FILE {
-            "deletes the file".into()
-        } else {
-            "removes the lock and the text inside it".into()
-        };
-    }
-    let (removed, added) = changed_lines(change.before, change.after);
-    match (removed.len(), added.len()) {
-        (0, 0) => "only line endings change".into(),
-        (r, a) if r == a => format!("{} changed", plural(r, "line")),
-        (0, a) => format!("{} added", plural(a, "line")),
-        (r, 0) => format!("{} removed", plural(r, "line")),
-        (r, a) => format!("{} removed, {a} added", plural(r, "line")),
+    match (change.after, change.stays, change.id == WHOLE_FILE) {
+        (Some(after), _, _) => {
+            counts(change.before, after).unwrap_or_else(|| "only line endings change".into())
+        }
+        (None, Some(stays), true) => match counts(change.before, stays) {
+            Some(counts) => format!("removes the lock and changes the file ({counts})"),
+            None => "removes the lock; the file stays".into(),
+        },
+        (None, None, true) => "deletes the file".into(),
+        (None, Some(_), false) => "removes the lock; the text inside it stays".into(),
+        (None, None, false) => "removes the lock and the text inside it".into(),
     }
 }
 
@@ -135,11 +146,13 @@ pub fn effect(change: &Change) -> &'static str {
     if change.id == SETTINGS {
         return "your version of this file is written back. Agents still cannot change its hook settings.";
     }
-    match (change.id == WHOLE_FILE, change.after.is_some()) {
-        (false, true) => "this exact new text is allowed once. The lock stays on.",
-        (false, false) => "the lock and the text inside it are removed.",
-        (true, true) => "this exact new content is allowed once. The file stays locked.",
-        (true, false) => "the file is deleted.",
+    match (change.id == WHOLE_FILE, change.after, change.stays) {
+        (false, Some(_), _) => "this exact new text is allowed once. The lock stays on.",
+        (true, Some(_), _) => "this exact new content is allowed once. The file stays locked.",
+        (false, None, Some(_)) => "the lock is removed, and agents can change the text.",
+        (true, None, Some(_)) => "the lock is removed, and agents can change the file.",
+        (false, None, None) => "the lock and the text inside it are removed.",
+        (true, None, None) => "the file is deleted.",
     }
 }
 
@@ -147,6 +160,7 @@ pub fn effect(change: &Change) -> &'static str {
 /// card stays within 80 columns.
 pub fn field(label: &str, value: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
+    let value = visible(value);
     for word in value.split(' ') {
         match lines.last_mut() {
             Some(line) if line.len() + 1 + word.len() <= VALUE_WIDTH => {
@@ -169,7 +183,10 @@ pub fn field(label: &str, value: &str) -> String {
 
 /// The diff lines of a card, at most `limit`, each indented under the fields.
 pub fn diff_lines(change: &Change, limit: usize) -> String {
-    let (removed, added) = changed_lines(change.before, change.after);
+    let after = change
+        .after
+        .or(change.stays.filter(|_| change.id == WHOLE_FILE));
+    let (removed, added) = changed_lines(change.before, after);
     let lines: Vec<String> = removed
         .iter()
         .map(|line| format!("- {line}"))
@@ -178,7 +195,7 @@ pub fn diff_lines(change: &Change, limit: usize) -> String {
     let mut text = String::new();
     let pad = " ".repeat(LABEL + 2);
     for line in lines.iter().take(limit) {
-        text.push_str(&format!("{pad}{line}\n"));
+        text.push_str(&format!("{pad}{}\n", visible(line)));
     }
     if lines.len() > limit {
         text.push_str(&format!(
@@ -191,13 +208,13 @@ pub fn diff_lines(change: &Change, limit: usize) -> String {
 
 /// The card's fields, without a title, each line indented by two spaces.
 pub fn fields(change: &Change, limit: usize) -> String {
-    let mut text = field("File", change.path);
+    let mut text = field("File", &shown_path(change.path));
     text.push_str(&field("Lock", &lock_name(change.id, change.lines)));
     if let Some(note) = change.note.filter(|note| !note.is_empty()) {
         text.push_str(&field("Note", note));
     }
     text.push_str(&field("Change", &summary(change)));
-    if change.after.is_some() {
+    if change.after.is_some() || (change.id == WHOLE_FILE && change.stays.is_some()) {
         text.push_str(&diff_lines(change, limit));
     }
     if let Some(asked_by) = change.asked_by {
@@ -222,6 +239,81 @@ pub fn cards(changes: &[Change], limit: usize) -> String {
         text.push_str(&fields(change, limit));
     }
     text
+}
+
+/// Text as a terminal can show it without acting on it. Characters that move the cursor,
+/// change colors or reorder a line would let a change look different from what it is.
+pub fn visible(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let harmless = matches!(c, '\n' | '\t') || (c == '\r' && chars.peek() == Some(&'\n'));
+        let reorders = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if (c.is_control() && !harmless) || reorders {
+            shown.extend(c.escape_unicode());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
+/// A path on one line.
+pub fn shown_path(path: &str) -> String {
+    visible(path).replace('\n', "\\n").replace('\t', "\\t")
+}
+
+/// One argument as a POSIX shell reads it, or `None` when it cannot be shown safely.
+/// Without `posix` the shell is unknown, and only a plain word means the same in all.
+fn quoted(word: &str, posix: bool) -> Option<String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-./".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return Some(word.to_string());
+    }
+    (posix && shown_path(word) == word).then(|| format!("'{}'", word.replace('\'', "'\\''")))
+}
+
+/// The `lock approve` command for some ids and paths, safe to paste, and what to print
+/// after it: nothing, or the names that the command cannot carry.
+pub fn approve_command(base: Option<&str>, targets: &[&str], posix: bool) -> (String, String) {
+    let mut command = String::from("lock approve");
+    let mut left_out = Vec::new();
+    if let Some(base) = base {
+        match quoted(base, posix) {
+            Some(base) => command.push_str(&format!(" --base {base}")),
+            None => {
+                command.push_str(" --base <ref>");
+                left_out.push(format!("  ref: {}", shown_path(base)));
+            }
+        }
+    }
+    match targets
+        .iter()
+        .map(|target| quoted(target, posix))
+        .collect::<Option<Vec<_>>>()
+    {
+        Some(words) => {
+            if targets.iter().any(|target| target.starts_with('-')) {
+                command.push_str(" --");
+            }
+            for word in words {
+                command.push_str(&format!(" {word}"));
+            }
+        }
+        None => left_out.extend(
+            targets
+                .iter()
+                .map(|target| format!("  change: {}", shown_path(target))),
+        ),
+    }
+    if left_out.is_empty() {
+        return (command, String::new());
+    }
+    let note = format!(
+        "\nThese names are not in the command, because your shell could read them differently:\n{}",
+        left_out.join("\n")
+    );
+    (command, note)
 }
 
 /// The id or path to pass to `lock approve` for one change.

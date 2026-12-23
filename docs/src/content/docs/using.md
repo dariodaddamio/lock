@@ -86,8 +86,9 @@ After you approve, tell the agent to retry the same edit, or to run the same com
 again.
 
 **When `lock approve` refuses to start.** It needs a person at a terminal. With piped
-input, or where the `CI` variable is set, it stops with this message, and an agent's
-shell command that contains `lock approve` is refused before it runs:
+input, or where the `CI` variable is set, it stops with this message. An agent's shell
+command that starts `lock approve` is refused before it runs. A command that only mentions
+the words, such as a search or a commit message, runs:
 
 ```text
 lock: lock approve needs a person at an interactive terminal; it never runs in CI or from piped input
@@ -100,8 +101,9 @@ deletes each approval that appears while an agent command runs.
 **When it says "Nothing to approve."** Each pending change already has an approval, or none
 matches the lock id or path that you typed. Run `lock approve` without a name to see all
 of them. A change that was already committed with `git commit --no-verify` does not show up
-either, because `lock approve` compares with the last commit.
-[Team setup](/lock/team/#when-the-check-fails) explains how to approve that one.
+either, because `lock approve` compares with the last commit. Run
+`lock approve --base origin/main` for that one, with the branch that you want to merge into.
+[Team setup](/lock/team/#when-the-check-fails) has the steps.
 
 ## Commit the change with its approval
 
@@ -136,9 +138,11 @@ file yourself. Then run `lock approve` and commit the change with its approval.
 You can also ask the agent to delete a region's two marker lines. `lock` treats that like
 any other edit to locked text, so you [approve that exact edit](#approve-an-agents-change).
 
-`lock approve` describes a removed region as "removes the lock and the text inside it",
-and a removed whole-file lock as "deletes the file". It uses the same words when only
-the lock goes away. The approval itself changes neither the text nor the file.
+`lock approve` says what the change takes away: "removes the lock; the file stays" and
+"removes the lock; the text inside it stays" when only the lock goes, and "deletes the
+file" or "removes the lock and the text inside it" when the content goes too. Once the lock
+is gone, agents can change what stays. The approval itself changes neither the text nor the
+file. Version 0.3.6 always uses the words for removed content.
 
 ## How long an approval lasts
 
@@ -151,16 +155,17 @@ by one character is refused again.
 | Not committed yet | The change that it records, until you delete its file from `.locks/approvals/` |
 | Committed | Nothing. The new text is now the locked text, and the next change needs a new approval. |
 
-There is one case where a new approval has no effect. If locked text goes back to a
-version that an earlier approval already led to, such as from A to B, to A, and to B
-again, the new approval gets the same file name as the committed one. `lock` reads it as
-used up and keeps refusing the commit. To get past that:
+Each approval has its own id, and `lock` looks for that id in the history of the branch.
+So a used approval stays used up when somebody copies its file, when it is deleted and
+comes back, and when a commit is reverted and the revert is reverted too. If locked text
+goes from A to B, back to A, and to B again, each of the three changes needs its own
+approval, and each one can be approved and committed. Version 0.3.6 refuses the third.
 
-1. Unstage your change, delete the old file from `.locks/approvals/`, and commit only that
-   deletion.
-2. Run `lock approve` again, and stage the new approval with your change.
+An approval moves with its change through a rebase, a merge, a squash merge, or a
+cherry-pick, and it counts once on each branch that it reaches. When two people approve
+the same change on two branches, both branches can be merged.
 
-CI has its own starting point, the commit where your branch left its base branch. If that
-commit still contains the old file, CI refuses the new approval as well. In that case, get
-the deletion onto the base branch first, update your branch from it, and approve after
-that.
+Update `lock` for everybody, CI included, before you commit the first approval from a new
+version. Version 0.3.6 and older cannot read the new files. They refuse the edit or the
+commit, and they name a file that ends in `update-lock-to-read.json`. Approvals from older
+versions stay valid.

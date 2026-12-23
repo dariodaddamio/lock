@@ -21,7 +21,8 @@ the installer remains the source of truth for release downloads and checksums.
 `lock update --check` uses `git ls-remote` and does not download or install a release.
 
 The scenarios run `lock` against real hook payloads and git states in a throwaway
-repository. CI runs them on Linux, macOS, and Windows for each pull request.
+repository. CI runs them on Linux, macOS, and Windows for each pull request. A scenario that
+the system cannot run, such as one with links on Windows, counts as skipped, not as passed.
 
 To time the hooks, run `python3 tests/bench.py target/release/lock`. To see the
 steps of one hook run, set `LOCK_TRACE=1`.

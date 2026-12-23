@@ -121,6 +121,48 @@ fn hook_accepts_input_that_starts_with_a_byte_order_mark() {
         "{}",
         text(&out)
     );
+
+    let config = fs::read(dir.join(".cursor/hooks.json")).unwrap();
+    let config: serde_json::Value = serde_json::from_slice(&config).unwrap();
+    let input = dir.join("input.json");
+    fs::write(&input, shell_call(&dir)).unwrap();
+    for event in ["preToolUse", "beforeShellExecution"] {
+        let command = config["hooks"][event][0]["command"].as_str().unwrap();
+        let with_lock = in_cursors_shell(&dir, command, &with_path(&bin_dir()));
+        assert!(
+            with_lock.contains("\"permission\":\"allow\""),
+            "{event}: {with_lock}"
+        );
+        let without = in_cursors_shell(&dir, command, git_dir().as_os_str());
+        assert!(!without.contains("\"allow\""), "{event}: {without}");
+        if cfg!(unix) {
+            assert!(without.contains("\"permission\":\"deny\""), "{without}");
+            assert!(
+                without.contains("https://github.com/dariodaddamio/lock"),
+                "{without}"
+            );
+        }
+    }
+}
+
+fn in_cursors_shell(dir: &Path, command: &str, path: &std::ffi::OsStr) -> String {
+    let mut shell = if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap();
+        let mut shell = Command::new(format!(
+            "{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        ));
+        shell.args(["-NoProfile", "-NonInteractive", "-Command"]);
+        shell.arg(format!(
+            "Get-Content -Raw input.json | & {{ $input | {command} }}"
+        ));
+        shell
+    } else {
+        let mut shell = Command::new("/bin/sh");
+        shell.arg("-c").arg(command);
+        shell.stdin(fs::File::open(dir.join("input.json")).unwrap());
+        shell
+    };
+    text(&shell.current_dir(dir).env("PATH", path).output().unwrap())
 }
 
 #[test]
@@ -140,7 +182,13 @@ fn install_ends_with_next_steps() {
     let dir = marked_repo();
     let out = text(&lock(&dir, &["install"]));
     assert!(out.contains("Next steps"), "{out}");
-    assert!(out.contains("Restart any agent"), "{out}");
+    assert!(out.contains("Restart Codex or Cursor"), "{out}");
+    assert!(out.contains("Claude Code loads the hooks"), "{out}");
+    let claude = text(&lock(&dir, &["install", "--claude"]));
+    assert!(!claude.contains("NOT guarded"), "{claude}");
+    let codex = text(&lock(&dir, &["install", "--codex"]));
+    assert!(codex.contains("Restart Codex if"), "{codex}");
+    assert!(!codex.contains("Claude Code loads"), "{codex}");
     assert!(out.contains("NOT guarded"), "{out}");
     assert!(out.contains("/hooks"), "{out}");
     assert!(out.contains("lock doctor"), "{out}");

@@ -4,8 +4,9 @@ Usage: python tests/bench.py <path to the lock binary> [runs]
 
 Each number is the wall time of one lock process, from start to exit, as an agent or
 git would run it. The script prints a Markdown table with the median and the 95th
-percentile of each case.
+percentile of each case, and a second one for checks that read the history.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -54,7 +55,7 @@ def time_run(args, payload, cwd):
     return (time.perf_counter() - start) * 1000
 
 
-def measure(args, payload, cwd, reset=None):
+def measure(args, payload, cwd, reset=None, runs=RUNS):
     """`reset` runs untimed before each sample, the way a host follows each
     PreToolUse with a PostToolUse, so each sample starts from the same state."""
     def sample():
@@ -63,7 +64,7 @@ def measure(args, payload, cwd, reset=None):
         return time_run(args, payload, cwd)
     for _ in range(3):
         sample()
-    samples = sorted(sample() for _ in range(RUNS))
+    samples = sorted(sample() for _ in range(runs))
     return statistics.median(samples), samples[int(len(samples) * 0.95) - 1]
 
 
@@ -76,6 +77,14 @@ def edit(repo, path, old, new):
 def shell(repo, event):
     return {"cwd": str(repo), "session_id": "bench", "hook_event_name": event,
             "tool_name": "Bash", "tool_input": {"command": "true"}}
+
+
+def remove(root):
+    # git marks its object files read-only, which stops a plain delete on Windows.
+    for folder, _, files in os.walk(root):
+        for name in files:
+            os.chmod(os.path.join(folder, name), 0o600)
+    shutil.rmtree(root, ignore_errors=True)
 
 
 def cases(repo):
@@ -91,8 +100,70 @@ def cases(repo):
          edit(repo, locked, "Pay for what you ship.", "Ship faster.")),
         ("Before a shell command", hook, shell(repo, "PreToolUse"), shell(repo, "PostToolUse")),
         ("After a shell command", hook, shell(repo, "PostToolUse")),
-        ("Commit check", [LOCK, "check", "--staged", "--record"], None),
+        ("Commit check", [LOCK, "check", "--staged"], None),
     ]
+
+
+USED, CHANGES, COMMITS = 5_000, 100, 2_000
+
+
+def region(n, text):
+    return f"/* LOCKED: copy-{n} START */\n{text}\n/* LOCKED: copy-{n} END */"
+
+
+def approve(repo, name, path, lock, before, after):
+    digest = [hashlib.sha256(text.encode()).hexdigest() for text in (before, after)]
+    record = {"version": 2, "approval": name, "lock": {"path": path, "id": lock},
+              "before": digest[0], "after": digest[1]}
+    folder = repo / ".locks" / "approvals"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.json").write_text(json.dumps(record) + "\n", newline="\n")
+
+
+def approved(root):
+    """A repository with many used approvals, and a branch where each commit changes one
+    lock with an approval. One more approved change is staged."""
+    repo = build(root, CHANGES + 1, CHANGES + 1)
+    for n in range(USED):
+        approve(repo, f"used-{n}", "gone.ts", "gone", str(n), str(n + 1))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "used approvals")
+    git(repo, "checkout", "-qb", "topic")
+    for n in range(CHANGES + 1):
+        path = f"src/dir{n % 50}/file{n}.ts"
+        file = repo / path
+        old = f'export const tagline{n} = "Pay for what you ship.";'
+        new = f'export const tagline{n} = "Ship.";'
+        file.write_text(file.read_text().replace(old, new), newline="\n")
+        approve(repo, f"new-{n}", path, f"copy-{n}", region(n, old), region(n, new))
+        git(repo, "add", path, ".locks")
+        if n < CHANGES:
+            git(repo, "commit", "-qm", f"change {n}")
+    return repo
+
+
+def long_branch(root):
+    """A branch with many commits. Most change files without a lock, and one in ten changes
+    a file next to its locked region."""
+    repo = build(root, 1_000, 30)
+    git(repo, "checkout", "-qb", "topic")
+    texts = {}
+    stream = []
+    for n in range(COMMITS):
+        stream.append(f"commit refs/heads/topic\ncommitter bench <bench@example.com> {1_700_000_000 + n} +0000\n"
+                      f"data 1\nc\n" + ("from refs/heads/topic^0\n" if n == 0 else ""))
+        numbers = {30 + (n * 7 + step * 13) % 900 for step in range(3)}
+        if n % 10 == 0:
+            numbers.add(n // 10 % 30)
+        for number in sorted(numbers):
+            path = f"src/dir{number % 50}/file{number}.ts"
+            text = texts.get(path) or (repo / path).read_text()
+            texts[path] = text = f"// {n}\n{text}"
+            stream.append(f"M 100644 inline {path}\ndata {len(text)}\n{text}\n")
+    subprocess.run(["git", "fast-import", "--quiet"], cwd=repo, check=True,
+                   input="".join(stream).encode())
+    git(repo, "reset", "-q", "--hard")
+    return repo
 
 
 def main():
@@ -121,17 +192,31 @@ def main():
                 else:
                     results[(name, label)] = measure(args, payload, repo, *reset)
         finally:
-            # git marks its object files read-only, which stops a plain delete on Windows.
-            for folder, _, files in os.walk(root):
-                for name in files:
-                    os.chmod(os.path.join(folder, name), 0o600)
-            shutil.rmtree(root, ignore_errors=True)
+            remove(root)
     print("| Case | " + " | ".join(label for label, _, _ in SIZES) + " |")
     print("| --- |" + " --- |" * len(SIZES))
     for name in names:
         cells = [f"{results[(name, label)][0]:.0f} ms (p95 {results[(name, label)][1]:.0f})"
                  for label, _, _ in SIZES]
         print(f"| {name} | " + " | ".join(cells) + " |")
+    base = ["check", "--base", "main"]
+    print("\n| Checks that read the history | Time |\n| --- | --- |")
+    for make, checks in [
+        (approved, [(f"Commit check of an approved change, {USED:,} used approvals",
+                     ["check", "--staged"]),
+                    (f"CI check of {CHANGES} commits with an approved change each, "
+                     f"{USED:,} used approvals", base)]),
+        (long_branch, [(f"CI check of {COMMITS:,} commits without a locked change", base)]),
+    ]:
+        root = tempfile.mkdtemp(prefix="lock-bench-")
+        try:
+            repo = make(root)
+            for name, args in checks:
+                subprocess.run([LOCK, *args], cwd=repo, check=True, capture_output=True, timeout=60)
+                median, p95 = measure([LOCK, *args], None, repo, runs=min(RUNS, 10))
+                print(f"| {name} | {median:.0f} ms (p95 {p95:.0f}) |")
+        finally:
+            remove(root)
 
 
 main()

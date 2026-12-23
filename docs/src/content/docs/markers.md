@@ -46,7 +46,7 @@ src/pricing.ts :: pricing-copy
 | `.vue`, `.svelte`, `.astro` | `<!-- -->`, `/* */`, `//`, or `{/* */}` |
 | `.py`, `.rb`, `.pl`, `.r`, `.ex`, `.exs`, `.sh`, `.bash`, `.zsh`, `.ps1`, `.psm1`, `.yaml`, `.yml`, `.toml`, `.tf`, `.hcl`, `.nix` | `#` |
 | `.sql`, `.lua`, `.hs`, `.elm` | `--` |
-| `.mdx` | `<!-- -->`, which MDX version 2 and later reject as a syntax error. Lock the whole file instead. |
+| `.mdx` | `{/* */}`. `<!-- -->` works too, but MDX version 2 and later reject it as a syntax error. Version 0.3.6 of `lock` knows only `<!-- -->` here. |
 | Any other file, such as `.json`, `.tfvars`, an image, or a Dockerfile | It cannot hold markers. Lock the whole file. |
 
 `lock` does not check that a comment style is valid in your language. For example, `//` in
@@ -57,7 +57,7 @@ a `.css` file counts as a marker for `lock` but is not a CSS comment.
 - A marker is the first thing on its line. Spaces before it are allowed, code is not.
 - An id uses lowercase letters, digits, and hyphens, and is unique in its file.
 - One region cannot start inside another.
-- In Markdown, HTML, SVG, and XML, a marker inside a fenced code block is an example, so
+- In Markdown, MDX, HTML, SVG, and XML, a marker inside a fenced code block is an example, so
   it does not lock anything.
 - A UTF-8 byte-order mark in front of a marker on line 1 is ignored.
 
@@ -74,8 +74,12 @@ repeated id, or a region inside another one. `lock` then cannot tell what is loc
   including one that would repair it. You repair the markers yourself.
 - `lock list` stops at the first broken file, and `lock doctor` prints a FAIL line that
   names it.
-- A shell command can still change the file, because `lock` has no region to put back.
-  If the last commit has the markers intact, the commit check still refuses the change.
+- When a shell command changes the file, `lock` puts back everything from the first marker
+  to the last one and keeps the changes outside it. If the last marker is a `START`, that
+  goes on to the end of the file. If the first marker is an `END`, it begins at the start of
+  the file. When the command removes the markers or deletes the file, the whole file goes
+  back. The agent is told that the markers are broken. Version 0.3.6 leaves the change.
+- A command that returns the file to the last commit, such as `git checkout`, is allowed.
 
 An agent's edit that would break the markers in a file that already has a working region is
 refused before it is written.

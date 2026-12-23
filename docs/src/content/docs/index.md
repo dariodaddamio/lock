@@ -73,16 +73,20 @@ It writes these four files, and running it again changes nothing:
 A hook is a command that a program runs at a fixed moment. Here the agent runs
 `lock` before and after each tool call and at the end of each turn, and git runs it
 before each commit. If `core.hooksPath` is set, the commit check goes into that folder
-instead of `.git/hooks`.
+instead of `.git/hooks`. With Husky 9 it goes into `.husky/pre-commit`, which you commit.
+The check goes before the other commands of a hook, because one of them could end it. A
+hook that is not a shell script stays as it is, and `lock install` tells you what to add.
 
 If git ignores one of the hook files, `lock install` warns you and prints the
 `.gitignore` lines that fix it, because your teammates would not get that file.
 
 ### 3. Restart the agent and trust the hooks
 
-An agent looks for `lock` on the PATH that it had when it started, so restart any agent
-that was open during the installation, from a terminal where `lock --version` works. Then
-let it run the hooks:
+An agent looks for `lock` on the PATH that it had when it started. If the installation
+changed your PATH, restart each agent that was open, from a terminal where
+`lock --version` works. Restart Codex and Cursor in any case, because a session that is
+already running does not know the new hooks. Claude Code loads them into a running session.
+Then let the agent run the hooks:
 
 | Agent | What you do once |
 | --- | --- |
@@ -134,8 +138,8 @@ one lock. You [commit it together with the change](/lock/using/#commit-the-chang
 
 A teammate who clones the repository gets the agent hooks with it, but still has to
 install `lock`. Until then, the hooks in Claude Code and Cursor block the agent's tool
-calls, and the one in Claude Code also says where to get `lock`. Codex does not block
-the call, so there the commit check or CI catches the change.
+calls and say where to get `lock`. Codex does not block the call, so there the commit
+check or CI catches the change.
 [Team setup](/lock/team/) covers this case.
 
 ## At a glance

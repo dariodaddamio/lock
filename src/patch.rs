@@ -1,7 +1,8 @@
 //! Replaying a Codex-style patch (`*** Begin Patch` ... `*** End Patch`) in memory,
 //! so the hook can compare locked regions before and after the patch the same way it
 //! does for an edit. A patch that does not apply exactly returns `None`, and the hook
-//! then treats every file the patch names as unknown.
+//! then treats every file the patch names as unknown. So does a name with a space at its
+//! start or end, because agents read those differently.
 
 /// One file the patch writes: its path as written in the patch, and its new content,
 /// or `None` when the patch deletes it.
@@ -23,6 +24,10 @@ fn find(lines: &[String], wanted: &[String], from: usize) -> Option<usize> {
         .find(|&at| lines[at..at + wanted.len()] == *wanted)
 }
 
+fn exact(path: &str) -> Option<String> {
+    (path == path.trim()).then(|| path.to_string())
+}
+
 /// Applies the patch to files read with `read`, which returns LF-normalized text.
 pub fn replay(patch: &str, read: impl Fn(&str) -> Option<String>) -> Option<Vec<Write>> {
     let patch = patch.replace("\r\n", "\n");
@@ -39,7 +44,7 @@ pub fn replay(patch: &str, read: impl Fn(&str) -> Option<String>) -> Option<Vec<
             return Some(writes);
         }
         if let Some(path) = row.strip_prefix("*** Delete File: ") {
-            writes.push((path.trim().to_string(), None));
+            writes.push((exact(path)?, None));
             continue;
         }
         if let Some(path) = row.strip_prefix("*** Add File: ") {
@@ -48,17 +53,18 @@ pub fn replay(patch: &str, read: impl Fn(&str) -> Option<String>) -> Option<Vec<
                 body.push(line.strip_prefix('+')?.to_string());
                 i += 1;
             }
-            writes.push((
-                path.trim().to_string(),
-                Some(format!("{}\n", body.join("\n"))),
-            ));
+            writes.push((exact(path)?, Some(format!("{}\n", body.join("\n")))));
             continue;
         }
-        let path = row.strip_prefix("*** Update File: ")?.trim().to_string();
+        let path = exact(row.strip_prefix("*** Update File: ")?)?;
         let destination = rows
             .get(i)
             .and_then(|line| line.strip_prefix("*** Move to: "))
-            .map(|to| to.trim().to_string());
+            .map(exact);
+        let destination = match destination {
+            Some(to) => Some(to?),
+            None => None,
+        };
         if destination.is_some() {
             i += 1;
         }

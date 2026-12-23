@@ -9,7 +9,10 @@
 use crate::card;
 use crate::pending::{self, Pending};
 use crate::regions::{decode, hash, regions};
-use crate::repo::{APPROVALS, View, WHOLE_FILE, git_text, lock_state, utc_time, violations};
+use crate::repo::{
+    APPROVALS, RECORD_VERSION, View, WHOLE_FILE, git_text, lock_state, parse_approval, split_from,
+    utc_time, violations_against,
+};
 use serde_json::json;
 use std::ffi::OsStr;
 use std::fs;
@@ -21,6 +24,10 @@ use std::process::Command;
 const RULE: &str = "------------------------------------------------------------";
 /// How many changes `all` lists before it says how many more there are.
 const LISTED: usize = 15;
+const SLUG_CHARS: usize = 40;
+
+const WORKTREE: &str = "working tree";
+const COMMITS: &str = "commits";
 
 struct Candidate {
     path: String,
@@ -29,6 +36,7 @@ struct Candidate {
     after: Option<String>,
     before_text: String,
     after_text: String,
+    stays: Option<String>,
     pending: Option<Pending>,
     /// A change to agent settings outside the repository that lock put back after a
     /// command; approving writes it back.
@@ -36,6 +44,8 @@ struct Candidate {
     /// Where the region sits in the file now, and the note on its START marker.
     lines: Option<(usize, usize)>,
     note: String,
+    place: &'static str,
+    commit: Option<String>,
 }
 
 impl Candidate {
@@ -45,6 +55,7 @@ impl Candidate {
             id: &self.id,
             before: &self.before_text,
             after: self.after.as_ref().map(|_| self.after_text.as_str()),
+            stays: self.stays.as_deref(),
             lines: self.lines,
             note: Some(&self.note),
             asked_by: self
@@ -82,7 +93,10 @@ impl Candidate {
                     None => who.to_string(),
                 }
             }
-            None => "no agent: the file changed in your working tree".into(),
+            None => match &self.commit {
+                Some(commit) => format!("no agent: the file changed in your commit {commit}"),
+                None => format!("no agent: the file changed in your {}", self.place),
+            },
         }
     }
 }
@@ -143,6 +157,53 @@ fn current(root: &Path, path: &str, id: &str) -> Option<String> {
     lock_state(path, id, &fs::read(root.join(path)).ok()?)
 }
 
+fn changed(
+    root: &Path,
+    view: &View,
+    base: &str,
+    reference: Option<&str>,
+    found: &mut Vec<Candidate>,
+) -> Result<(), String> {
+    for problem in violations_against(root, view, base, reference)? {
+        let after = problem.after.as_ref().and_then(|entry| entry.hash.clone());
+        if found.iter().any(|seen| {
+            seen.pending.is_none()
+                && seen.path == problem.before.path
+                && seen.id == problem.before.id
+                && seen.before == problem.before.hash
+                && seen.after == after
+        }) {
+            continue;
+        }
+        let (lines, note) = details(
+            root,
+            &problem.before.path,
+            &problem.before.id,
+            &problem.before.text,
+        );
+        found.push(Candidate {
+            lines,
+            note,
+            path: problem.before.path.clone(),
+            id: problem.before.id.clone(),
+            before: problem.before.hash.clone(),
+            after,
+            before_text: problem.before.text.clone(),
+            after_text: problem.after.map(|entry| entry.text).unwrap_or_default(),
+            stays: problem.stays,
+            pending: None,
+            setting: None,
+            place: match view {
+                View::Worktree => WORKTREE,
+                View::Index => "staged files",
+                View::Commit(_) => COMMITS,
+            },
+            commit: problem.commit,
+        });
+    }
+    Ok(())
+}
+
 fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
     let mut found = Vec::new();
     for item in pending::list(root) {
@@ -173,32 +234,17 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             after: item.after.clone(),
             before_text: item.before_text.clone(),
             after_text: item.after_text.clone(),
+            stays: item.stays.clone(),
+            place: WORKTREE,
             pending: Some(item),
             setting: None,
+            commit: None,
             lines,
             note,
         });
     }
-    for problem in violations(root, &View::Worktree, "HEAD")? {
-        let (lines, note) = details(
-            root,
-            &problem.before.path,
-            &problem.before.id,
-            &problem.before.text,
-        );
-        found.push(Candidate {
-            lines,
-            note,
-            path: problem.before.path.clone(),
-            id: problem.before.id.clone(),
-            before: problem.before.hash.clone(),
-            after: problem.after.as_ref().and_then(|entry| entry.hash.clone()),
-            before_text: problem.before.text.clone(),
-            after_text: problem.after.map(|entry| entry.text).unwrap_or_default(),
-            pending: None,
-            setting: None,
-        });
-    }
+    changed(root, &View::Worktree, "HEAD", None, &mut found)?;
+    changed(root, &View::Index, "HEAD", None, &mut found)?;
     for setting in pending::settings(root) {
         let now = fs::read(&setting.path)
             .ok()
@@ -215,9 +261,12 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             after: setting.after.as_deref().map(|text| hash(text.as_bytes())),
             before_text: setting.before.clone().unwrap_or_default(),
             after_text: setting.after.clone().unwrap_or_default(),
+            stays: None,
             pending: None,
             lines: None,
             note: String::new(),
+            place: WORKTREE,
+            commit: None,
             setting: Some(setting),
         });
     }
@@ -340,7 +389,9 @@ impl Review for Real<'_> {
         let (a, b) = (dir.join("before"), dir.join("after"));
         // Region text has no newline after its END marker; a whole file usually ends
         // with one already, and a second would show up as an added empty line.
+        // Control characters show as text, so they cannot hide a part of the change.
         let line = |text: &str| {
+            let text = &card::visible(text);
             if text.is_empty() || text.ends_with('\n') {
                 text.to_string()
             } else {
@@ -350,10 +401,10 @@ impl Review for Real<'_> {
         let _ = fs::write(&a, line(&change.before_text));
         let _ = fs::write(
             &b,
-            if change.after.is_some() {
-                line(&change.after_text)
-            } else {
-                String::new()
+            match (&change.after, &change.stays) {
+                (Some(_), _) => line(&change.after_text),
+                (None, Some(stays)) => line(stays),
+                (None, None) => String::new(),
             },
         );
         let plain = hunks(&a, &b, false);
@@ -391,6 +442,18 @@ impl Review for Real<'_> {
     }
 }
 
+fn fresh_id() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos());
+    let seed = [
+        RandomState::new().hash_one(time),
+        RandomState::new().hash_one(std::process::id()),
+    ];
+    hash(format!("{seed:?} {time} {}", std::process::id()).as_bytes())[..32].to_string()
+}
+
 /// Writes one approval record and returns its path from the repository root.
 pub fn record(
     root: &Path,
@@ -402,29 +465,35 @@ pub fn record(
 ) -> Result<String, String> {
     let name = git_text(root, &["config", "user.name"]).unwrap_or_default();
     let email = git_text(root, &["config", "user.email"]).unwrap_or_default();
+    let approval = fresh_id();
     let record = json!({
-        "version": 1,
-        "path": path,
-        "id": id,
+        "version": RECORD_VERSION,
+        "approval": approval,
+        "lock": { "path": path, "id": id },
         "before": before,
         "after": after,
         "approvedBy": format!("{name} <{email}>"),
         "approvedAt": utc_time(),
         "reason": reason,
     });
-    let slug = if id == WHOLE_FILE {
+    let slug: String = if id == WHOLE_FILE {
         path.replace(['/', '\\'], "-")
     } else {
         id.to_string()
-    };
-    let to = after.unwrap_or("removed");
+    }
+    .chars()
+    .take(SLUG_CHARS)
+    .collect();
     let file = format!(
-        "{APPROVALS}/{slug}.{}.{}.json",
+        "{APPROVALS}/{slug}.{}.{}.update-lock-to-read.json",
         &hash(path.as_bytes())[..6],
-        &to[..to.len().min(12)]
+        &approval[..12]
     );
     fs::create_dir_all(root.join(APPROVALS)).map_err(|error| error.to_string())?;
-    fs::write(root.join(&file), format!("{record:#}\n")).map_err(|error| error.to_string())?;
+    let text = format!("{record:#}\n");
+    let print = parse_approval(&file, text.as_bytes())?.print();
+    fs::write(root.join(&file), text).map_err(|error| error.to_string())?;
+    pending::remember_approval(root, &print)?;
     Ok(file)
 }
 
@@ -476,7 +545,7 @@ fn header(number: usize, total: usize, change: &Candidate) -> String {
         "{title}{}\n",
         "-".repeat(RULE.len().saturating_sub(title.len()))
     );
-    text.push_str(&card::field("File", &change.path));
+    text.push_str(&card::field("File", &card::shown_path(&change.path)));
     text.push_str(&card::field(
         "Lock",
         &card::lock_name(&change.id, change.lines),
@@ -512,12 +581,12 @@ fn overview(items: &[Candidate]) -> String {
     for (index, (item, lock)) in items.iter().zip(&locks).enumerate() {
         let from = match &item.pending {
             Some(pending) => pending.asked_by.as_deref().unwrap_or("an agent"),
-            None => "working tree",
+            None => item.place,
         };
         text.push_str(&format!(
             "  {:>2}  {:<width$}  {:<lock_width$}  {from}\n",
             index + 1,
-            item.path,
+            card::shown_path(&item.path),
             lock
         ));
     }
@@ -530,6 +599,7 @@ struct Summary {
     approved: usize,
     skipped: usize,
     files: Vec<String>,
+    committed: bool,
     /// An agent's blocked change was approved, so the agent can retry it.
     retry: bool,
 }
@@ -542,7 +612,12 @@ impl Summary {
         );
         if !self.files.is_empty() {
             text.push_str(&format!(
-                "\n  Next: commit the change together with {} in {APPROVALS}/.",
+                "\n  Next: commit {}{} in {APPROVALS}/.",
+                if self.committed {
+                    ""
+                } else {
+                    "the change together with "
+                },
                 if self.files.len() == 1 {
                     "its new approval record".to_string()
                 } else {
@@ -583,7 +658,10 @@ fn review(
     out: &mut dyn Write,
     ui: &dyn Review,
 ) -> Result<Summary, String> {
-    let mut summary = Summary::default();
+    let mut summary = Summary {
+        committed: items.iter().all(|item| item.place == COMMITS),
+        ..Summary::default()
+    };
     let total = items.len();
     write!(out, "{}", overview(items)).map_err(|error| error.to_string())?;
     let mut at = 0;
@@ -653,7 +731,7 @@ fn review(
                     writeln!(
                         out,
                         "  {} ({}, {})",
-                        change.path,
+                        card::shown_path(&change.path),
                         card::lock_name(&change.id, None),
                         card::summary(&change.card())
                     )
@@ -672,7 +750,7 @@ fn review(
                 }
                 for change in &items[at..] {
                     let file = ui.approve(change)?;
-                    writeln!(out, "Approved {}.", change.path)
+                    writeln!(out, "Approved {}.", card::shown_path(&change.path))
                         .map_err(|error| error.to_string())?;
                     summary.approved += 1;
                     summary.retry |= change.pending.is_some();
@@ -697,7 +775,22 @@ fn review(
     Ok(summary)
 }
 
-pub fn run(root: &Path, filters: &[String], reason: Option<&str>) -> Result<i32, String> {
+fn committed(root: &Path, reference: &str) -> Result<Vec<Candidate>, String> {
+    let base = split_from(root, reference)?;
+    let mut found = Vec::new();
+    let head = View::Commit("HEAD".into());
+    changed(root, &head, &base, Some(reference), &mut found)?;
+    Ok(found)
+}
+
+/// With `base`, reviews the changes that are already committed since HEAD split off from
+/// that ref, as `lock check --base` sees them. Without it, those that are not committed.
+pub fn run(
+    root: &Path,
+    filters: &[String],
+    reason: Option<&str>,
+    base: Option<&str>,
+) -> Result<i32, String> {
     require_person("lock approve")?;
     let removed = crate::watch::remove_finished(root)?;
     if removed > 0 {
@@ -714,26 +807,32 @@ pub fn run(root: &Path, filters: &[String], reason: Option<&str>) -> Result<i32,
         );
     }
     // Only records that HEAD does not have yet count, as in the hook and the commit check.
-    let records = crate::repo::disk_approvals(root, None)?;
-    let mut list: Vec<Candidate> = candidates(root)?
-        .into_iter()
-        .filter(|item| {
-            filters.is_empty() || filters.iter().any(|f| *f == item.id || *f == item.path)
-        })
-        .filter(|item| {
-            !crate::repo::approved(
-                &records,
+    let records = crate::repo::disk_approvals(root, None, false)?;
+    let mut list = Vec::new();
+    let offered = match base {
+        Some(reference) => committed(root, reference)?,
+        None => candidates(root)?,
+    };
+    for item in offered {
+        let wanted = filters.is_empty() || filters.iter().any(|f| *f == item.id || *f == item.path);
+        if wanted
+            && !records.allow(
                 &item.path,
                 &item.id,
                 item.before.as_deref(),
                 item.after.as_deref(),
-            )
-        })
-        .collect();
-    list.dedup_by(|a, b| a.path == b.path && a.id == b.id && a.after == b.after);
+            )?
+        {
+            list.push(item);
+        }
+    }
+    list.dedup_by(|a, b| {
+        a.path == b.path && a.id == b.id && a.before == b.before && a.after == b.after
+    });
     if list.is_empty() {
         println!(
-            "Nothing to approve. Every lock matches the last commit or already has an approval."
+            "Nothing to approve. Every lock matches {} or already has an approval.",
+            base.unwrap_or("the last commit")
         );
         return Ok(0);
     }

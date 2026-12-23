@@ -9,8 +9,8 @@ wrong.
 
 :::note[Which version this describes]
 This page follows the `main` branch. Version 0.3.6, which the installer downloads, has the
-same commands. In it, `lock approve` does not list settings changes, and `LOCK_TRACE` does
-nothing.
+same commands. In it, `lock approve` has no `--base` and does not list settings changes,
+and `LOCK_TRACE` does nothing.
 :::
 
 ## Set up a clone
@@ -18,7 +18,7 @@ nothing.
 | Command | What it does |
 | --- | --- |
 | `lock install [--git] [--claude] [--codex] [--cursor]` | Adds the hooks to this clone, and updates hooks from an older `lock`. `--git` is the commit check. With no options, it adds all four. Outside a git repository it does nothing and exits with 0. |
-| `lock doctor` | Checks that `lock` guards this clone, and changes nothing. It prints a PASS, WARN, or FAIL line for each check, and a fix under each WARN and FAIL. |
+| `lock doctor` | Checks that `lock` guards this clone, and changes nothing. It prints a PASS, WARN, or FAIL line for each check, and a fix under each WARN and FAIL. A hook in a form that it does not know is a FAIL with the words "not verified". |
 | `lock uninstall` | Removes the hooks that `lock install` added. The markers and `.locks/` stay. It runs only for a person at a terminal. |
 
 For an agent without a hook file in the repository, `lock doctor` looks in your user
@@ -36,7 +36,7 @@ Whether the agent trusts it is something `lock` cannot see.
 | Command | What it does |
 | --- | --- |
 | `lock list` | Prints each lock in the working tree as `path :: id`. |
-| `lock approve [<id> or <path>...] [--reason <text>]` | Shows each blocked or uncommitted change to locked text and records the ones that you accept. It runs only for a person at a terminal. `--reason` is stored in each approval of that run. [Using lock](/lock/using/#in-your-terminal) explains the screen. |
+| `lock approve [<id> or <path>...] [--reason <text>] [--base <ref>]` | Shows each blocked, staged or uncommitted change to locked text and records the ones that you accept. With `--base`, it shows the changes that were committed since your branch split off from that ref. It runs only for a person at a terminal. `--reason` is stored in each approval of that run. [Using lock](/lock/using/#in-your-terminal) explains the screen. |
 
 `lock approve` also lists a change to your agent or git settings that `lock` put back
 while an agent command ran. A yes writes your version back.
@@ -47,7 +47,7 @@ while an agent command ran. A yes writes your version back.
 | --- | --- | --- |
 | `lock check` | The working tree with `HEAD` | You |
 | `lock check --staged` | The staged changes with `HEAD` | The pre-commit hook |
-| `lock check --base <ref>` | `HEAD` with the commit where it branched from `<ref>` | CI |
+| `lock check --base <ref>` | `HEAD` with the commit where it branched from `<ref>`, and each commit since then with the one before it | CI |
 
 Each form names every locked change that has no approval and then exits with 1. If there is
 none, it exits with 0. It also warns about `LOCKED:` in a file type that cannot hold
