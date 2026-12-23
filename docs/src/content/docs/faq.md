@@ -50,6 +50,9 @@ Check these in order:
   `.locks/approvals/` is untracked, stage it by name with `git add` and commit again.
 - The text may have changed after you approved it. An approval covers one exact change, so
   run `lock approve` again, and stage the file together with the new approval.
+- An earlier commit of the branch may have changed the lock too. The check looks at each
+  commit and names the one it means. See
+  [Team setup](/lock/team/#on-a-pull-request).
 - The approval may be used up. An approval that an earlier commit contains does not count
   again, also when the text returns to a version that you approved before. Run
   `lock approve` again for the new change.

@@ -45,6 +45,8 @@ struct Candidate {
     lines: Option<(usize, usize)>,
     note: String,
     place: &'static str,
+    /// The commit that made the change, when it is known.
+    commit: Option<String>,
 }
 
 impl Candidate {
@@ -92,7 +94,10 @@ impl Candidate {
                     None => who.to_string(),
                 }
             }
-            None => format!("no agent: the file changed in your {}", self.place),
+            None => match &self.commit {
+                Some(commit) => format!("no agent: the file changed in your commit {commit}"),
+                None => format!("no agent: the file changed in your {}", self.place),
+            },
         }
     }
 }
@@ -166,6 +171,7 @@ fn changed(
             seen.pending.is_none()
                 && seen.path == problem.before.path
                 && seen.id == problem.before.id
+                && seen.before == problem.before.hash
                 && seen.after == after
         }) {
             continue;
@@ -193,6 +199,7 @@ fn changed(
                 View::Index => "staged files",
                 View::Commit(_) => COMMITS,
             },
+            commit: problem.commit,
         });
     }
     Ok(())
@@ -232,6 +239,7 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             place: WORKTREE,
             pending: Some(item),
             setting: None,
+            commit: None,
             lines,
             note,
         });
@@ -259,6 +267,7 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
             lines: None,
             note: String::new(),
             place: WORKTREE,
+            commit: None,
             setting: Some(setting),
         });
     }
@@ -818,7 +827,9 @@ pub fn run(
             list.push(item);
         }
     }
-    list.dedup_by(|a, b| a.path == b.path && a.id == b.id && a.after == b.after);
+    list.dedup_by(|a, b| {
+        a.path == b.path && a.id == b.id && a.before == b.before && a.after == b.after
+    });
     if list.is_empty() {
         println!(
             "Nothing to approve. Every lock matches {} or already has an approval.",

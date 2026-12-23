@@ -136,9 +136,16 @@ git commit -m "Approve the new tagline"
 git push
 ```
 
-If you do not want the change, restore the locked text in a new commit instead, and the
-check passes. Your own commit check compares with the last commit, so it asks for
-`lock approve` before it accepts that commit.
+The check looks at each commit of the branch, not only at the result. When three commits
+changed a lock one after the other, `lock approve --base` shows three changes, and each one
+needs an approval. The commit is named next to each change.
+
+If you do not want the change, take its commit out of the branch, for example with
+`git rebase -i`, or combine it with the commit that restores the text. A new commit that
+restores the locked text is not enough: the text that nobody approved would stay in the
+history, and a checkout would bring it back. Changing the commits of a branch needs a
+force-push. If you cannot do that, approve both changes instead, the one away from the
+locked text and the one back to it. Version 0.3.6 looks only at the result.
 
 Version 0.3.6 has no `--base`. There, run
 `git reset --soft "$(git merge-base origin/main HEAD)"`, look at `git diff --cached`, run

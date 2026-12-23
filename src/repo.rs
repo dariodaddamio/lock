@@ -2,6 +2,7 @@
 //! working tree.
 
 use crate::head;
+use crate::history::Branch;
 use crate::hook::common_dir;
 use crate::paths::{eq, normalize};
 use crate::regions::{self, hash, supports_markers};
@@ -112,7 +113,7 @@ fn nul_names(bytes: &[u8]) -> (Vec<String>, Vec<String>) {
     (names, odd)
 }
 
-fn odd_name(name: &str) -> String {
+pub(crate) fn odd_name(name: &str) -> String {
     format!("the file name {name} is not valid UTF-8, so lock cannot check it. Rename the file")
 }
 
@@ -259,7 +260,7 @@ impl View {
         Ok(found)
     }
 
-    fn files(&self, root: &Path, dir: &str) -> Result<Vec<String>, String> {
+    pub(crate) fn files(&self, root: &Path, dir: &str) -> Result<Vec<String>, String> {
         let output = match self {
             View::Worktree => git(
                 root,
@@ -319,7 +320,11 @@ impl View {
 
     /// The object that holds each file, or `None` when the view does not have the file.
     /// git answers with NUL between the names, because a name can hold a line break.
-    fn blobs(&self, root: &Path, paths: &[String]) -> Result<Vec<Option<String>>, String> {
+    pub(crate) fn blobs(
+        &self,
+        root: &Path,
+        paths: &[String],
+    ) -> Result<Vec<Option<String>>, String> {
         // No commit holds a path like these, and git refuses to look for some of them.
         let possible = |path: &String| {
             !path.starts_with('/')
@@ -383,15 +388,16 @@ fn fits(names: &[&str]) -> bool {
     names.iter().map(|name| name.len() + 3).sum::<usize>() < 16_000
 }
 
-/// The kind and the content of git objects, each given as its id and a name for messages.
-/// One thread writes the ids while this one reads, because git stops reading when nobody
-/// takes its answers. Ids hold no line break, so a line per id is safe.
-fn objects(root: &Path, wanted: &[(&str, &str)]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    if wanted.is_empty() {
-        return Ok(Vec::new());
-    }
+/// Runs a git command that answers a list. One thread writes the list while this one
+/// reads, because git stops reading when nobody takes its answers.
+fn talk<T>(
+    root: &Path,
+    args: &[&str],
+    input: String,
+    read: impl FnOnce(ChildStdout) -> Result<T, String>,
+) -> Result<T, String> {
     let mut child = git_command(root)
-        .args(["cat-file", "--batch"])
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -400,11 +406,10 @@ fn objects(root: &Path, wanted: &[(&str, &str)]) -> Result<Vec<(String, Vec<u8>)
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         return Err("could not talk to git".into());
     };
-    let input: String = wanted.iter().map(|(id, _)| format!("{id}\n")).collect();
     let (read, written) = std::thread::scope(|scope| {
         let writer = scope.spawn(move || stdin.write_all(input.as_bytes()));
         // This drops its end when it stops early, which ends the writer too.
-        let read = answers(stdout, wanted);
+        let read = read(stdout);
         (read, writer.join())
     });
     let status = child
@@ -412,15 +417,56 @@ fn objects(root: &Path, wanted: &[(&str, &str)]) -> Result<Vec<(String, Vec<u8>)
         .map_err(|error| format!("could not run git: {error}"))?;
     let read = read?;
     if !matches!(written, Ok(Ok(()))) || !status.success() {
-        return Err(format!("git stopped while lock read files ({status})"));
+        return Err(format!(
+            "git {} stopped before it was done ({status}). Run `git fsck` to see what is missing",
+            args.join(" ")
+        ));
     }
     Ok(read)
 }
 
-/// Each answer is `<id> <kind> <size>\n<content>\n`, or `<id> missing\n`.
-fn answers(from: ChildStdout, wanted: &[(&str, &str)]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let mut from = BufReader::new(from);
+/// What a git command answers to a list of lines.
+pub(crate) fn feed(root: &Path, args: &[&str], input: String) -> Result<Vec<u8>, String> {
+    talk(root, args, input, |mut from| {
+        let mut found = Vec::new();
+        from.read_to_end(&mut found)
+            .map_err(|error| format!("could not read from git: {error}"))?;
+        Ok(found)
+    })
+}
+
+/// Passes on the kind and the content of git objects, each given as its id and a name for
+/// messages. Ids hold no line break, so a line per id is safe.
+pub(crate) fn each_object(
+    root: &Path,
+    wanted: &[(&str, &str)],
+    take: impl FnMut(&str, String, Vec<u8>),
+) -> Result<(), String> {
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let input = wanted.iter().map(|(id, _)| format!("{id}\n")).collect();
+    talk(root, &["cat-file", "--batch"], input, |from| {
+        answers(from, wanted, take)
+    })
+}
+
+pub(crate) fn objects(
+    root: &Path,
+    wanted: &[(&str, &str)],
+) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut found = Vec::with_capacity(wanted.len());
+    each_object(root, wanted, |_, kind, bytes| found.push((kind, bytes)))?;
+    Ok(found)
+}
+
+/// Each answer is `<id> <kind> <size>\n<content>\n`, or `<id> missing\n`.
+fn answers(
+    from: ChildStdout,
+    wanted: &[(&str, &str)],
+    mut take: impl FnMut(&str, String, Vec<u8>),
+) -> Result<(), String> {
+    let mut from = BufReader::new(from);
     for (id, name) in wanted {
         let failed = |why: &str| {
             format!(
@@ -444,10 +490,10 @@ fn answers(from: ChildStdout, wanted: &[(&str, &str)]) -> Result<Vec<(String, Ve
         if read.is_err() || content.len() as u64 != size + 1 || content.pop() != Some(b'\n') {
             return Err(failed("the answer is cut off"));
         }
-        found.push((kind, content));
+        take(id, kind, content);
     }
     match from.read(&mut [0]) {
-        Ok(0) => Ok(found),
+        Ok(0) => Ok(()),
         _ => Err("git answered more than lock asked for".into()),
     }
 }
@@ -732,10 +778,10 @@ impl<'a> History<'a> {
 }
 
 /// How to get the commits that a shallow clone left out.
-const FETCH_ALL: &str = "Run `git fetch --unshallow`, then try again. In GitHub Actions, set `fetch-depth: 0` for actions/checkout";
+pub(crate) const FETCH_ALL: &str = "Run `git fetch --unshallow`, then try again. In GitHub Actions, set `fetch-depth: 0` for actions/checkout";
 
 /// The commits at which a shallow clone stops.
-fn cut_off(root: &Path) -> Result<HashSet<String>, String> {
+pub(crate) fn cut_off(root: &Path) -> Result<HashSet<String>, String> {
     let file = common_dir(&git_dir(root)).join("shallow");
     let text = read_disk(&file)?.unwrap_or_default();
     Ok(String::from_utf8_lossy(&text)
@@ -831,7 +877,12 @@ pub fn committed_approvals(root: &Path, revs: &[&str]) -> Result<Vec<Approval>, 
     History::new(root).seen(revs)
 }
 
-fn is_record(path: &str) -> bool {
+/// The keys of the approvals that any commit in the history of `base` had.
+pub fn used_approvals(root: &Path, base: &str) -> Result<HashSet<String>, String> {
+    History::new(root).keys(&[base])
+}
+
+pub(crate) fn is_record(path: &str) -> bool {
     path.starts_with(&format!("{APPROVALS}/")) && path.ends_with(".json")
 }
 
@@ -986,8 +1037,7 @@ pub fn disk_approvals<'a>(
     })
 }
 
-/// Whether records lead from one state of a lock to another. Several approved
-/// steps in a row count, so a region approved twice since the last commit passes.
+/// Whether records lead from one state of a lock to another.
 pub(crate) fn leads<'a>(
     records: impl Iterator<Item = &'a Approval>,
     path: &str,
@@ -995,23 +1045,36 @@ pub(crate) fn leads<'a>(
     from: Option<&str>,
     to: Option<&str>,
 ) -> bool {
+    chain(records, path, id, from, to).is_some()
+}
+
+/// The records that lead from one state of a lock to another. Several approved steps in a
+/// row count, so a region approved twice since the last commit passes.
+pub(crate) fn chain<'a>(
+    records: impl Iterator<Item = &'a Approval>,
+    path: &str,
+    id: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Option<Vec<&'a Approval>> {
     let records: Vec<&Approval> = records.filter(|r| r.path == path && r.id == id).collect();
     let mut seen: HashSet<Option<&str>> = HashSet::new();
-    let mut queue = VecDeque::from([from]);
-    while let Some(state) = queue.pop_front() {
+    let mut queue = VecDeque::from([(from, Vec::new())]);
+    while let Some((state, steps)) = queue.pop_front() {
         if !seen.insert(state) {
             continue;
         }
         for record in records.iter().filter(|r| r.before.as_deref() == state) {
+            let steps = [steps.as_slice(), &[*record]].concat();
             if record.after.as_deref() == to {
-                return true;
+                return Some(steps);
             }
             if record.after.is_some() {
-                queue.push_back(record.after.as_deref());
+                queue.push_back((record.after.as_deref(), steps));
             }
         }
     }
-    false
+    None
 }
 
 /// The state of a lock whose markers or list are broken: it differs from every text, and
@@ -1019,7 +1082,12 @@ pub(crate) fn leads<'a>(
 const UNREADABLE: &str = "unreadable";
 
 /// The state of one lock in one version of the repository. `list` is `.locks/files.json`.
-fn state_in(path: &str, id: &str, bytes: Option<&[u8]>, list: Option<&[u8]>) -> Option<String> {
+pub(crate) fn state_in(
+    path: &str,
+    id: &str,
+    bytes: Option<&[u8]>,
+    list: Option<&[u8]>,
+) -> Option<String> {
     if id == WHOLE_FILE {
         return match parse_file_locks(list) {
             Err(_) => Some(UNREADABLE.into()),
@@ -1036,150 +1104,26 @@ fn state_in(path: &str, id: &str, bytes: Option<&[u8]>, list: Option<&[u8]>) -> 
     }
 }
 
-/// The commits of a branch that touched locked files, and those files in each of them.
-/// Every approved change in one check asks for them, so they are read once.
-struct Steps {
-    /// Each commit with its parents.
-    commits: Vec<(String, Vec<String>)>,
-    /// The object of each file in each commit, and the content of each object.
-    trees: HashMap<String, HashMap<String, String>>,
-    contents: HashMap<String, Vec<u8>>,
-}
-
-impl Steps {
-    fn read(root: &Path, base: &str, rev: &str, paths: &[String]) -> Result<Steps, String> {
-        let range = format!("{base}..{rev}");
-        let mut args = vec![
-            "--literal-pathspecs",
-            "-c",
-            "log.showSignature=false",
-            "-c",
-            "log.follow=false",
-            "log",
-            "--full-history",
-            "--format=%H %P",
-            &range,
-            "--",
-        ];
-        let names: Vec<&str> = paths.iter().map(String::as_str).collect();
-        if fits(&names) {
-            args.extend(&names);
-        }
-        let commits: Vec<(String, Vec<String>)> = git_text(root, &args)?
-            .lines()
-            .filter_map(|line| {
-                let mut ids = line.split_whitespace().map(str::to_string);
-                Some((ids.next()?, ids.collect()))
-            })
-            .collect();
-        let mut trees: HashMap<String, HashMap<String, String>> = HashMap::new();
-        for commit in commits
-            .iter()
-            .flat_map(|(commit, parents)| parents.iter().chain([commit]))
-        {
-            if !trees.contains_key(commit) {
-                let ids = View::Commit(commit.clone()).blobs(root, paths)?;
-                let files = paths.iter().cloned().zip(ids);
-                let files = files.filter_map(|(path, id)| Some((path, id?))).collect();
-                trees.insert(commit.clone(), files);
-            }
-        }
-        let wanted: BTreeMap<&str, &str> = trees
-            .values()
-            .flatten()
-            .map(|(path, id)| (id.as_str(), path.as_str()))
-            .collect();
-        let wanted: Vec<(&str, &str)> = wanted.into_iter().collect();
-        let contents = wanted
-            .iter()
-            .map(|(id, _)| id.to_string())
-            .zip(objects(root, &wanted)?.into_iter().map(|(_, bytes)| bytes))
-            .collect();
-        Ok(Steps {
-            commits,
-            trees,
-            contents,
-        })
-    }
-
-    fn object(&self, commit: &str, path: &str) -> Option<&String> {
-        self.trees.get(commit)?.get(path)
-    }
-
-    fn state(&self, commit: &str, path: &str, id: &str) -> Option<String> {
-        let content = |path: &str| {
-            self.contents
-                .get(self.object(commit, path)?)
-                .map(Vec::as_slice)
-        };
-        state_in(path, id, content(path), content(FILE_LOCKS))
-    }
-
-    /// Whether this commit changed the lock's file, or for a whole-file lock the list.
-    /// A merge changed it only when it took neither side's version.
-    fn touched(&self, commit: &str, parents: &[String], path: &str, id: &str) -> bool {
-        let differs =
-            |parent: &String, path: &str| self.object(parent, path) != self.object(commit, path);
-        parents.iter().all(|parent| {
-            differs(parent, path) || (id == WHOLE_FILE && differs(parent, FILE_LOCKS))
-        })
-    }
-}
-
-fn returned_without_approval(
-    records: &Records,
-    steps: &Steps,
-    given: &[Approval],
-    base: &str,
-    (path, id): (&str, &str),
-    (from, to): (Option<&str>, Option<&str>),
-) -> Result<bool, String> {
-    for (commit, parents) in &steps.commits {
-        if !steps.touched(commit, parents, path, id) {
-            continue;
-        }
-        // Where the lock is gone at the end, a broken version of it in between is not a
-        // lock that came back.
-        let state = steps
-            .state(commit, path, id)
-            .filter(|state| to.is_some() || state != UNREADABLE);
-        if state.as_deref() == to
-            || !parents
-                .iter()
-                .any(|parent| steps.state(parent, path, id).as_deref() == to)
-        {
-            continue;
-        }
-        let spent = records.spent()?;
-        let new = given.iter().filter(|record| !spent.contains(&record.key));
-        if to.is_none() || leads(new, path, id, to, state.as_deref()) {
-            // What the base had is spent anyway, so the commits after it are enough.
-            let used = records.history.keys(&[commit, &format!("^{base}")])?;
-            if !records.allow_without(&used, path, id, state.as_deref(), to)?
-                && !records.allow_without(&used, path, id, from, to)?
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
-}
-
 #[derive(Debug)]
 pub struct Violation {
     pub before: Entry,
     pub after: Option<Entry>,
     /// What the file still holds when only the lock is gone; see `card::Change`.
     pub stays: Option<String>,
+    /// The commit that made the change, when it was found by checking each commit.
+    pub commit: Option<String>,
+    /// Whether later commits took the change back.
+    pub taken_back: bool,
 }
 
-/// Locks that existed at the baseline and changed or disappeared without approval.
-/// A new lock needs no approval, because adding one only adds protection.
-pub fn violations(root: &Path, target: &View, base: &str) -> Result<Vec<Violation>, String> {
-    violations_against(root, target, base, None)
+/// Locks that existed in one commit and changed or disappeared in another without approval.
+/// A new lock needs no approval, because adding one only adds protection. The commits
+/// between the two are not looked at.
+pub fn violations_between(root: &Path, base: &str, rev: &str) -> Result<Vec<Violation>, String> {
+    compare(root, &View::Commit(rev.to_string()), base, None, false)
 }
 
-/// Like `violations` for the working tree and HEAD, and a broken marker in a file that
+/// Like `violations_between` for the working tree and HEAD, and a broken marker in a file that
 /// has no lock in `base` does not stop it. It is for putting locked text back, which an
 /// agent must not be able to prevent with a broken file. A change whose approval cannot
 /// be judged is not approved.
@@ -1187,24 +1131,37 @@ pub fn violations_to_repair(root: &Path, base: &str) -> Result<Vec<Violation>, S
     compare(root, &View::Worktree, base, None, true)
 }
 
-/// Like `violations`, for a branch that will be merged into `reference`. `base` is where
+/// Like `violations_between`, for a branch that will be merged into `reference`. `base` is where
 /// the two split. An approval that `reference` already used does not count, unless
 /// `reference` still has the approved text: after a squash merge, the old branch would
 /// otherwise bring back a change that was undone since.
 ///
-/// A branch can also leave a text again that it had approved. When a person approved
-/// leaving it, the first approval is used up although the base never had it, and coming
-/// back needs an approval that is newer than the commit that left. A commit that left
-/// without an approval uses nothing up, so putting the approved text back repairs it.
-/// Adding a removed lock again is the exception: it needs no approval, and it always
-/// uses up the approval that removed the lock.
+/// When the target is a commit, each commit that `base` and `reference` do not have is
+/// checked too, see `history`. Its findings stand in for the one about both ends.
 pub fn violations_against(
     root: &Path,
     target: &View,
     base: &str,
     reference: Option<&str>,
 ) -> Result<Vec<Violation>, String> {
-    compare(root, target, base, reference, false)
+    let mut problems = compare(root, target, base, reference, false)?;
+    let View::Commit(rev) = target else {
+        return Ok(problems);
+    };
+    let known = match reference {
+        Some(reference) => commit_of(root, reference)?,
+        None => None,
+    };
+    let known: Vec<String> = known.into_iter().collect();
+    let mut steps =
+        Branch::read(root, Some(base), rev, &known)?.unapproved(|| used_approvals(root, base))?;
+    let key = |problem: &Violation| (problem.before.path.clone(), problem.before.id.clone());
+    for step in &mut steps {
+        step.taken_back = !problems.iter().any(|problem| key(problem) == key(step));
+    }
+    problems.retain(|problem| !steps.iter().any(|step| key(problem) == key(step)));
+    problems.extend(steps);
+    Ok(problems)
 }
 
 /// The files that git leaves out of a comparison with the working tree, because its index
@@ -1342,7 +1299,6 @@ fn compare(
     let moved = with_list(&moved);
     let mut problems = Vec::new();
     let mut merged = None;
-    let mut branch = None;
     for (key, before) in baseline {
         let after = current.get(&key).cloned();
         let after_hash = after.as_ref().and_then(|entry| entry.hash.clone());
@@ -1375,17 +1331,6 @@ fn compare(
                 approved = records.allow_without(used, path, id, from, to)?;
             }
         }
-        if approved && let View::Commit(rev) = target {
-            let (steps, given) = match &branch {
-                Some(branch) => branch,
-                None => branch.insert((
-                    Steps::read(root, base, rev, &moved)?,
-                    records.history.all(&[rev, &format!("^{base}")])?,
-                )),
-            };
-            approved =
-                !returned_without_approval(records, steps, given, base, (path, id), (from, to))?;
-        }
         if !approved {
             let stays = match &after {
                 Some(_) => None,
@@ -1401,6 +1346,8 @@ fn compare(
                 before,
                 after,
                 stays,
+                commit: None,
+                taken_back: false,
             });
         }
     }

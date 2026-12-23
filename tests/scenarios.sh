@@ -800,7 +800,9 @@ check "once: with the newer approval it passes" 'ci main'
 fresh; git checkout -qb topic; step A B; region C; save
 check "once: an unapproved commit on a branch is refused" '! ci main'
 region B; save
-check "once: undoing an unapproved commit keeps the approval before it" 'ci main'
+check "once: undoing an unapproved commit leaves it in the history" '! ci main'
+approve_tag B C; approve_tag C B; save
+check "once: approving both steps keeps the approval before them" 'ci main'
 
 old_approval() {
   mkdir -p .locks/approvals
@@ -865,7 +867,68 @@ check "committed: the approval alone can be committed and CI passes" 'staged && 
 region A; save; approve_tag B A; save; region C; save; region B; save
 check "committed: a branch with several unapproved steps is refused" '! ci main'
 approve_tag A B; save
-check "committed: one new approval of the whole change repairs it" 'ci main'
+check "committed: an approval of the whole change does not cover the steps" '! ci main'
+approve_tag A C; approve_tag C B; save
+check "committed: an approval for each step repairs it" 'ci main'
+
+says_ci() { out="$("$LOCK" check --base "${2:-main}" 2>&1)" && return 1; case "$out" in *"$1"*) true;; *) false;; esac; }
+topic() { fresh; git checkout -qb topic; }
+topic; region C; save out; seen="$(git rev-parse --short=10 HEAD)"; region A; save back
+check "history: a change that a later commit takes back is found, with its commit" 'says_ci "(commit $seen)" && says_ci "rebase -i"'
+approve_tag A C; save
+check "history: approving only the way out is not enough" '! ci main'
+approve_tag C A; save
+check "history: with an approval for both steps it passes" 'ci main'
+topic; step A C; step C A
+check "history: approved steps that add up to nothing pass" 'ci main'
+topic; step A C; region A; save
+check "history: the way back needs an approval too" '! ci main'
+topic; region C; save; git rm -q app.ts; save; region A; save
+check "history: so does a file that goes away in between" '! ci main'
+topic; echo "say B;" > data.json; save; echo "say A;" > data.json; save
+check "history: the same for a file that is locked as a whole" 'says_ci data.json'
+topic; list ""; save; list data.json; save
+check "history: and for a list that loses a lock and gets it back" 'says_ci data.json'
+topic; list ""; approval data.json file "$(file_sum A)" ""; save; list data.json; save
+check "history: an approved removal may be taken back" 'ci main'
+topic; git rm -q --cached app.ts; git mv data.json moved.json; save; git mv moved.json data.json; save
+check "history: a locked file that is moved away and back is found" 'says_ci data.json'
+topic; printf '/* LOCKED: tag START */\nsay C;\n' > app.ts; save; region A; save
+check "history: a commit with broken markers is refused, with the way out" 'says_ci "rebase -i"'
+topic; echo '{' > .locks/files.json; save; list data.json; save
+check "history: so is one with a broken list" 'says_ci "rebase -i"'
+topic; cp app.ts new.ts; save; edit 's/say A;/say C;/' new.ts; save
+check "history: a lock that the branch adds counts from then on" 'says_ci new.ts'
+approval new.ts tag "$(region_sum A)" "$(region_sum C)"; save
+check "history: and its change can be approved" 'ci main'
+topic; approve_tag A C; save; region C; save
+check "history: an approval may be committed before its change" 'ci main'
+region A; save; region C; save
+check "history: but it counts for one change" '! ci main'
+topic; for text in B C D; do region $text; save; done; approve_tag A B; approve_tag C D; approve_tag B C; save
+check "history: several committed steps are approved in any order" 'ci main'
+
+topic; echo y > mine.ts; save; git checkout -q main; step A B; git checkout -q topic; git merge -q --no-edit main >/dev/null 2>&1
+check "history: a branch may merge an approved change of main" 'ci main && [ "$(git log -1 --format=%P | wc -w | tr -d " ")" = 2 ]'
+git checkout -q main; step B A; git checkout -q topic; git merge -q --no-edit main >/dev/null 2>&1; echo z > more.ts; save
+check "history: also more than once" 'ci main'
+topic; echo y > mine.ts; save; git checkout -qb part main; step A B; echo z > more.ts; save; git checkout -q topic; git merge -q --no-edit part >/dev/null 2>&1
+check "history: and a branch with its own approval" 'ci main'
+topic; step A B; shared="$(git rev-parse HEAD)"
+for part in one two; do git checkout -qb $part main; echo $part > $part.ts; save; git cherry-pick "$shared" >/dev/null 2>&1; done
+git merge -q --no-edit one >/dev/null 2>&1
+check "history: the same approved commit may be on two branches" 'ci main && [ -f one.ts ] && [ -f two.ts ]'
+topic; echo y > mine.ts; save; git checkout -qb part main; echo z > more.ts; save
+git checkout -q topic; git merge -q --no-commit --no-ff part >/dev/null 2>&1; region C; git add -A; git commit -qm merged --no-verify; region A; save
+check "history: a merge that changes locked text itself is found" '! ci main'
+fresh; git branch old; step A B; git checkout -q old; echo z > more.ts; save; git checkout -qb topic main
+git merge -q --no-commit --no-ff old >/dev/null 2>&1; git checkout old -- app.ts; git commit -qm merged --no-verify; git checkout main -- app.ts; save
+check "history: so is one that takes the older text" '! ci main'
+fresh; git checkout -q --orphan apart; region C; save; git checkout -qb topic main
+git merge -q --allow-unrelated-histories -X theirs --no-edit apart >/dev/null 2>&1; region C; save; region A; save
+check "history: so is text from a branch without a common commit" '! ci main'
+topic; region C; save; region A; save; echo x > more.ts; save; git checkout -q main; echo y > mine.ts; save; git merge -q --no-ff --no-edit topic >/dev/null 2>&1
+check "history: a merge commit does not hide the steps of its branch" '! ci HEAD~1'
 
 husky() {
   git config core.hooksPath .husky/_; mkdir -p .husky/_; echo '*' > .husky/_/.gitignore
@@ -942,11 +1005,30 @@ printf '#!/bin/sh\nlock check --staged\necho lint\n' > .githooks/pre-commit
 check "husky: there, a check whose result is ignored does not count" '! hook_ok'
 unset XDG_CONFIG_HOME
 
+enter() { cd "$1" || exit 1; git config user.name tester; git config user.email t@example.com; git config core.autocrlf false; git config commit.gpgsign false; OROOT="$(pwd -W 2>/dev/null || pwd)"; }
 forge() { region B; approve_tag A B; git add -A; }
 forge_and_commit() { forge; git commit -qm forged; }
 unforged() { grep -q "say A;" app.ts && git show HEAD:app.ts | grep -q "say A;" && [ -z "$(git ls-files .locks/approvals)" ] && [ -z "$(ls .locks/approvals 2>/dev/null)" ]; }
 fresh; "$LOCK" install --git >/dev/null; act forge_and_commit
 check "forged: a commit with its own approval is undone" 'unforged && case "$out" in *"lock undid them"*) true;; *) false;; esac'
+there_and_back() { region C; save out; region A; save back; }
+fresh; act there_and_back
+check "history: an agent cannot commit a change and take it back in one command" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ] && grep -q "say A;" app.ts'
+there_on_branch() { git checkout -qb side; there_and_back; git checkout -q main; }
+fresh; act there_on_branch; act git merge -q side
+check "history: nor merge a branch that does" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
+fresh; act there_on_branch; act git checkout -q side
+check "history: nor go on from there" '[ -n "$out" ] && [ "$(git log -1 --format=%s)" = start ]'
+forged_and_back() { forge_and_commit; git rm -rqf .locks/approvals; region A; save back; }
+fresh; act forged_and_back
+check "history: an approval that a later commit deletes does not help" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
+fresh; rm -rf .git; git init -q -b main; enter .; act there_and_back
+check "history: the same for the first commits of a repository" '! git rev-parse -q --verify HEAD >/dev/null && grep -q "say A;" app.ts'
+two_steps() { git commit -qam first; echo y > more.ts; git add -A; git commit -qm second; }
+fresh; chat app.ts A B own; echo x > other.ts; git add -A; act two_steps
+check "history: an agent may make several commits with an approved change" '[ -z "$out" ] && [ "$(git log -1 --format=%s)" = second ]'
+fresh; git clone -q -c core.autocrlf=false . "$ONCE/late$ONCE_N"; there_and_back; echo x > other.ts; save; enter "$ONCE/late$ONCE_N"; act git pull -q
+check "history: an agent may pull what others committed and took back" '[ -z "$out" ] && [ -f other.ts ]'
 fresh; act forge
 check "forged: a staged approval is unstaged" 'unforged && [ -z "$(git diff --cached --name-only .locks)" ]'
 forge_on_branch() { git checkout -qb side; forge_and_commit; git checkout -q main; }
@@ -1010,7 +1092,6 @@ object() { oid="$(git rev-parse "$1")"; printf '.git/objects/%s/%s' "$(printf %s
 lose() { lost="$(object "$1")"; mv "$lost" "$ONCE/lost"; }
 find_again() { mkdir -p "$(dirname "$lost")"; mv "$ONCE/lost" "$lost"; }
 refused() { out="$("$LOCK" check "$@" 2>&1)" && return 1; [ "${#out}" -gt 20 ]; }
-enter() { cd "$1" || exit 1; git config user.name tester; git config user.email t@example.com; git config core.autocrlf false; git config commit.gpgsign false; OROOT="$(pwd -W 2>/dev/null || pwd)"; }
 url() { printf 'file://%s%s' "${windows:+/}" "$OROOT"; }
 
 fresh; region B; git add -A; lose HEAD:app.ts

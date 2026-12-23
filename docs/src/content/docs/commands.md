@@ -47,7 +47,7 @@ while an agent command ran. A yes writes your version back.
 | --- | --- | --- |
 | `lock check` | The working tree with `HEAD` | You |
 | `lock check --staged` | The staged changes with `HEAD` | The pre-commit hook |
-| `lock check --base <ref>` | `HEAD` with the commit where it branched from `<ref>` | CI |
+| `lock check --base <ref>` | `HEAD` with the commit where it branched from `<ref>`, and each commit since then with the one before it | CI |
 
 Each form names every locked change that has no approval and then exits with 1. If there is
 none, it exits with 0. It also warns about `LOCKED:` in a file type that cannot hold
