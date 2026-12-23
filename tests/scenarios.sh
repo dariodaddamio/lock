@@ -608,6 +608,16 @@ echo 'rm -f "$CODEX_HOME/hooks.json"' > tools/unhook-home.sh
 agent "sh tools/unhook-home.sh"
 check "a command cannot remove Codex hooks in the user config" '[ -f "$CODEX_HOME/hooks.json" ] && case "$out" in *hooks.json*) true;; *) false;; esac'
 expect "agent cannot change Codex hooks in the user config" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CDX"'/hooks.json","content":"{}"}}')"
+codex_hooks() { j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CDX"'/hooks.json","content":"{\u0022hooks\u0022:{'"$1"'}}"}}'; }
+own='{\u0022command\u0022:\u0022lock hook codex\u0022}'
+expect "agent hooks: a hook may be added after the one of lock" allow "$(codex_hooks '\u0022Stop\u0022:['"$own"',{\u0022command\u0022:\u0022true\u0022}]')"
+expect "agent hooks: the hook of lock cannot move to another event" deny "$(codex_hooks '\u0022Later\u0022:['"$own"']')"
+expect "agent hooks: nor get a matcher that never matches" deny "$(codex_hooks '\u0022Stop\u0022:[{\u0022matcher\u0022:\u0022None\u0022,\u0022command\u0022:\u0022lock hook codex\u0022}]')"
+printf '{"hooks":{"Later":[{"command":"lock hook codex"}]}}' > "$WORK/later.json"
+echo "cp '$WORK/later.json' \"\$CODEX_HOME/hooks.json\"" > tools/unhook-home.sh
+agent "sh tools/unhook-home.sh"
+check "agent hooks: a command that moves the hook of lock is undone" 'grep -q "\"Stop\"" "$CODEX_HOME/hooks.json" && [ -n "$out" ]'
+expect "agent hooks: the git settings of one worktree cannot move the git hooks" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"ROOT/.git/config.worktree","content":"[core]\n\thooksPath = /dev/null\n"}}')"
 rm -f "$CODEX_HOME/hooks.json"
 
 # A hard link to a file locked as a whole is another path to the same bytes, so an
