@@ -44,7 +44,8 @@ printf '%s\n' 'export const probe = "a\n/* LOCKED: probe START */\nb";' 'export 
 mkdir -p .locks; echo '{ "files": ["catalog.json"] }' > .locks/files.json
 git add -A; git commit -qm init
 
-pass=0; fail=0
+pass=0; fail=0; skipped=0
+skip() { skipped=$((skipped+$1)); echo "skip $2 ($1 not run on this system)"; }
 expect() { # name, expected (allow|deny), payload
   out="$(printf '%s' "$3" | "$LOCK" hook claude 2>"$WORK/.stderr")"; code=$?
   if [ -n "$out" ]; then got=deny; else got=allow; fi
@@ -318,7 +319,7 @@ if [ -z "$windows" ] && printf '/* LOCKED: strange START */\nexport const strang
   "$LOCK" check >/dev/null 2>&1 && { fail=$((fail+1)); echo "FAIL unusual locked path check"; } || { pass=$((pass+1)); echo "ok   unusual locked path check"; }
   git checkout -q -- "$weird"
 else
-  pass=$((pass+2)); echo "ok   unusual locked path (skipped on this OS)"
+  skip 2 "unusual locked path"
 fi
 
 keyed_hook() { printf '{"cwd":"%s","session_id":"keyed","hook_event_name":"%s","tool_name":"Bash","tool_use_id":"%s","tool_input":{"command":"%s"}}' "$ROOT" "$1" "$3" "$2" | "$LOCK" hook claude; }
@@ -358,7 +359,7 @@ audit_reset
 touch .case-probe; if [ -e .CASE-PROBE ]; then
 expect "audit: A1 case-folded .locks path is refused" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"ROOT/.LOCKS/approvals/x.json","content":"{}"}}')"
 expect "audit: A1 case-folded Claude settings path is refused" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"ROOT/.CLAUDE/settings.json","content":"{}"}}')"
-else pass=$((pass+2)); echo "ok   audit: A1 case-folded paths (skipped on this OS)"; fi; rm -f .case-probe
+else skip 2 "audit: A1 case-folded paths"; fi; rm -f .case-probe
 
 audit_reset
 agent "ln -s .locks/approvals linkdir" || true
@@ -367,7 +368,7 @@ if [ -L linkdir ]; then
   rm -f linkdir
 else
   rm -rf linkdir
-  pass=$((pass+1)); echo "ok   audit: A2 symlinked lock path is refused (skipped on this OS)"
+  skip 1 "audit: A2 symlinked lock path is refused"
 fi
 
 audit_reset
@@ -630,7 +631,7 @@ if [ "$(stat -c %h catalog.json 2>/dev/null || stat -f %l catalog.json)" = 2 ]; 
   out="$(link PostToolUse)"
   check "a write through a hard link to a locked file is put back" 'grep -q catalog catalog.json && case "$out" in *"put it back"*) true;; *) false;; esac'
 else
-  pass=$((pass+1)); echo "ok   a write through a hard link to a locked file is put back (skipped on this OS)"
+  skip 1 "a write through a hard link to a locked file is put back"
 fi
 rm -f catalog-link.json
 mkdir -p sub; git init -q sub
@@ -642,7 +643,7 @@ if [ "$(stat -c %h catalog.json 2>/dev/null || stat -f %l catalog.json)" = 2 ]; 
   out="$(nested_link PostToolUse)"
   check "a write through a hard link from a nested repository is put back" 'grep -q catalog catalog.json && case "$out" in *"put it back"*) true;; *) false;; esac'
 else
-  pass=$((pass+1)); echo "ok   a write through a hard link from a nested repository is put back (skipped on this OS)"
+  skip 1 "a write through a hard link from a nested repository is put back"
 fi
 rm -f catalog-link.json; rm -rf sub
 
@@ -1153,7 +1154,7 @@ if [ -z "$windows" ]; then
   cp -R .locks/approvals "$ONCE/named"; git rm -rqf .locks/approvals; region A; approve_tag B A; save; mkdir -p .locks/approvals; cp "$ONCE/named/"* .locks/approvals/; region B
   check "read: nor does it hide that an approval was used" '! staged'
 else
-  pass=$((pass+2)); echo "ok   read: names with a line break (skipped on this OS)"
+  skip 2 "read: names with a line break"
 fi
 quoted() { printf '%s' "$1" | sed 's/\\/\\\\/g'; }
 edit_named() { printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s","old_string":"say A;","new_string":"say B;"}}' "$OROOT" "$(quoted "$1")" | (cd "$ONCE" && "$LOCK" hook claude); }
@@ -1185,12 +1186,12 @@ if [ -z "$windows" ]; then
   before="$(diff_tool PreToolUse "$moving")"; region B; after="$(diff_tool PostToolUse "$moving")"
   check "names: what a diff did is checked afterwards too" '[ -z "$before" ] && [ -n "$after" ] && grep -q "say A;" app.ts'
   forge_odd() { region B; approve_tag A B; for record in .locks/approvals/*; do mv "$record" "$(printf '.locks/approvals/x\377.json')"; done; }
-  if (cd "$ONCE" && : > "$(printf 'x\377')") 2>/dev/null; then
+  if [ "$(uname -s)" = Linux ]; then
     fresh; act forge_odd
     check "names: an approval under a name that is no text does not count" 'grep -q "say A;" app.ts && [ -z "$(ls .locks/approvals)" ]'
-  fi
+  else skip 1 "names: names that are not UTF-8"; fi
 else
-  pass=$((pass+27)); echo "ok   names: names that Windows does not allow (skipped on this OS)"
+  skip 27 "names: names that Windows does not allow"
 fi
 swap() { region B; git add app.ts; git replace "$(git rev-parse HEAD:app.ts)" "$(git rev-parse :app.ts)"; }
 fresh; swap
@@ -1300,7 +1301,7 @@ check "hooks: nor is a shell with other options" '! hook_ok'
 if [ -z "$windows" ]; then
   fresh; "$LOCK" install --git >/dev/null; chmod -x .git/hooks/pre-commit; hook_ok; off=$?; "$LOCK" install --git >/dev/null
   check "hooks: a hook that git cannot start is not verified, and install repairs it" '[ $off != 0 ] && hook_ok'
-else pass=$((pass+1)); echo "ok   hooks: a hook that git cannot start (skipped on this OS)"; fi
+else skip 1 "hooks: a hook that git cannot start"; fi
 export XDG_CONFIG_HOME="$ONCE/config"
 fresh; husky; "$LOCK" install --git >/dev/null; hook_ok; good=$?
 for change in 's/^sh -e.*$/true/' 's/^n=.*$/exit 0/'; do
@@ -1398,7 +1399,7 @@ if [ -z "$windows" ]; then
     out="$staged_line $based_line $ref_line"
     check "paste: the printed command keeps $odd in one piece" '[ "$staged_line" = "[approve]${dashes}[$odd]" ] && [ "$based_line" = "[approve][--base][main]${dashes}[$odd]" ] && [ "$ref_line" = "[approve][--base][ref;touch\${IFS}pasted]${dashes}[$odd]" ] && [ ! -e "$ONCE/pasted" ]'
   done
-else pass=$((pass+6)); echo "ok   paste: names with shell characters (skipped on this OS)"; fi
+else skip 6 "paste: names with shell characters"; fi
 
 only() { printf '%s' "$1" > .locks/approvals/only.json; git add -A; }
 for form in '{' '{"version":3,"path":"app.ts","id":"tag"}' '{"version":2,"lock":{"path":"app.ts","id":"tag"}}' '{"version":0,"approval":"x","lock":{"path":"app.ts","id":"tag"},"before":null,"after":null}' '{"version":2,"approval":"x","lock":{"path":"app.ts","id":"tag"},"before":5,"after":null}'; do
@@ -1455,7 +1456,7 @@ if [ -z "$windows" ] && [ "$(id -u)" != 0 ]; then
   closing() { region B; chmod 000 app.ts; }
   chmod 644 app.ts; act closing
   check "again: closing a file does not keep the change" '[ "$(git show :app.ts)" = "$(git show HEAD:app.ts)" ] && chmod 644 app.ts && grep -q "say A;" app.ts'
-else pass=$((pass+3)); echo "ok   again: files that cannot be read (skipped for this user)"; fi
+else skip 3 "again: files that cannot be read"; fi
 cd "$WORK" || exit 1; rm -rf "$ONCE"
 
 merging() { fresh; git checkout -qb side; echo x > other.ts; save; git checkout -q main; echo y > other.ts; save; "$LOCK" install --git >/dev/null; git merge -q side >/dev/null 2>&1; }
@@ -1527,7 +1528,7 @@ if [ -z "$windows" ]; then
   check "links: nor does a link in place of the notes of lock when its copy was changed" 'untouched'
   outer; act sh -c "rm -rf .git/lock/asked; ln -s '$OUTER' .git/lock/asked; for m in .git/lock/runs/*/manifest.json; do echo >> \"\$m\"; done"
   check "links: nor does a link in place of the open prompts" 'untouched'
-else pass=$((pass+22)); echo "ok   links: links and modes (skipped on this OS)"; fi
+else skip 21 "links: links and modes"; fi
 
 outside() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OUTSIDE" "$1" | CLAUDE_PROJECT_DIR="$OROOT" "$LOCK" hook claude; }
 fresh; OUTSIDE="$(cd "$ONCE" && { pwd -W 2>/dev/null || pwd; })"; outside PreToolUse >/dev/null; forge_and_commit; out="$(outside PostToolUse 2>/dev/null)"
@@ -1535,5 +1536,5 @@ check "outside: a command that starts outside the project is checked there" 'unf
 
 # On a failure, show the agent settings, which several checks depend on.
 [ "$fail" -eq 0 ] || { echo "--- .claude/settings.json"; cat .claude/settings.json; }
-echo "passed $pass, failed $fail"
+echo "passed $pass, failed $fail, skipped $skipped"
 [ "$fail" -eq 0 ]
