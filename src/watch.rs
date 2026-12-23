@@ -21,7 +21,10 @@ use crate::ask;
 use crate::guard;
 use crate::head;
 use crate::hook::{HOOK_CONFIGS, canonical_existing, common_dir, protected_dirs};
-use crate::install::{husky_scripts, keep_git_hook, keeps_check, runs_check, up_to_check};
+use crate::install::{
+    commit_script, git_hooks_dir, husky_scripts, keep_git_hook, keeps_check, runs_check,
+    up_to_check,
+};
 use crate::pending;
 use crate::regions::{
     Guarded, decode, hash, keep_guarded, regions, splice, supports_markers, text_left,
@@ -36,6 +39,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -135,8 +139,7 @@ fn restore_modes(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
                 })
                 .map_err(|error| format!("could not restore {}: {error}", path.display()))?;
         }
-        let shown = path.strip_prefix(root).unwrap_or(path);
-        changed.push(shown.to_string_lossy().replace('\\', "/"));
+        changed.push(shown(root, path));
     }
     Ok(changed)
 }
@@ -497,15 +500,18 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         .filter(|path| is_executable(path))
         .map(|path| path.to_string_lossy().into_owned())
         .collect();
-    let approvals = root.join(APPROVALS);
-    let links = links_among(
-        root,
-        prepared
-            .sources
-            .iter()
-            .map(|(path, _)| path.as_path())
-            .chain([approvals.as_path()]),
-    );
+    let git = git_dir(root);
+    let folders = [
+        root.join(APPROVALS),
+        git.join("hooks"),
+        git.join("lock").join("runs"),
+        common_dir(&git).join("lock"),
+    ];
+    let paths = || prepared.sources.iter().map(|(path, _)| path.as_path());
+    let links = links_among(root, paths().chain(folders.iter().map(PathBuf::as_path)));
+    let shared: Map<String, Value> = paths()
+        .filter_map(|path| Some((path.to_string_lossy().into_owned(), json!(shared_id(path)?))))
+        .collect();
     let manifest = json!({
         "session": session,
         "started": epoch_seconds(),
@@ -532,6 +538,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "branch": head::branch(root),
         "executable": executable,
         "links": links,
+        "shared": shared,
     });
     fs::write(dir.join(MANIFEST), format!("{manifest:#}\n"))
         .map_err(|error| format!("could not copy locked files: {error}"))?;
@@ -1190,6 +1197,9 @@ fn overwrite(root: &Path, full: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if full.is_dir() {
         move_aside(full)?;
     }
+    if is_foreign(full) {
+        fs::remove_file(full)?;
+    }
     fs::write(full, bytes).or_else(|error| {
         let mode = fs::metadata(full).ok().map(|found| found.permissions());
         fs::remove_file(full).map_err(|_| error)?;
@@ -1208,99 +1218,249 @@ fn move_aside(path: &Path) -> std::io::Result<()> {
     fs::rename(path, path.with_file_name(name))
 }
 
-fn put(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
-    let full = root.join(path);
-    match bytes {
-        Some(bytes) => overwrite(root, &full, bytes)
-            .map_err(|error| format!("could not restore {path}: {error}")),
-        None if full.is_dir() => {
-            move_aside(&full).map_err(|error| format!("could not remove {path}: {error}"))
+/// Removes what is at a path that had nothing before the call. A new link goes away itself,
+/// and what it leads to stays.
+fn remove(root: &Path, full: &Path) -> std::io::Result<()> {
+    without_new_links(root, full)?;
+    match fs::symlink_metadata(full) {
+        Ok(found) if found.is_dir() => move_aside(full),
+        Ok(_) => fs::remove_file(full),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(())
         }
-        None if full.exists() => {
-            fs::remove_file(&full).map_err(|error| format!("could not remove {path}: {error}"))
-        }
-        None => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
-/// The links that were there before the call, among everything that lock may write to.
-/// `None` when no trusted copy says so. Set once per snapshot, for `without_new_links`.
-static LINKS: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+/// Leaves a path as it was before the call: with these bytes, or without a file.
+fn set(root: &Path, full: &Path, bytes: Option<&[u8]>) -> std::io::Result<()> {
+    match bytes {
+        Some(bytes) => overwrite(root, full, bytes),
+        None => remove(root, full),
+    }
+}
 
-fn known_links() -> std::sync::MutexGuard<'static, Option<HashSet<PathBuf>>> {
-    LINKS.lock().unwrap_or_else(|poison| poison.into_inner())
+fn put(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
+    set(root, &root.join(path), bytes).map_err(|error| format!("could not restore {path}: {error}"))
+}
+
+/// What was at the paths that lock may write to before the call.
+struct Places {
+    /// Each link, with its target and the place that the target led to.
+    links: HashMap<PathBuf, (PathBuf, Option<PathBuf>)>,
+    /// Each file that has more than one name, with its identity.
+    shared: HashMap<PathBuf, String>,
+}
+
+/// `None` when no trusted copy says it. Set once per snapshot, for `without_new_links`.
+static PLACES: Mutex<Option<Places>> = Mutex::new(None);
+
+fn known_places() -> std::sync::MutexGuard<'static, Option<Places>> {
+    PLACES.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// The device and number of a file that has more than one name.
+#[cfg(unix)]
+fn shared_id(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let found = fs::metadata(path).ok()?;
+    (found.is_file() && found.nlink() > 1).then(|| format!("{}:{}", found.dev(), found.ino()))
+}
+
+#[cfg(not(unix))]
+fn shared_id(_path: &Path) -> Option<String> {
+    None
+}
+
+/// Whether a call put another name of some other file at this path. Writing there would
+/// change that file.
+fn is_foreign(path: &Path) -> bool {
+    shared_id(path).is_some_and(|id| {
+        let places = known_places();
+        places.as_ref().and_then(|places| places.shared.get(path)) != Some(&id)
+    })
+}
+
+/// The place that a link leads to, also when nothing is there yet.
+fn leads_to(link: &Path, target: &Path) -> Option<PathBuf> {
+    canonical_existing(&link.parent()?.join(target))
 }
 
 /// The links on the way to these paths, each looked at once.
-fn links_among<'a>(root: &Path, paths: impl Iterator<Item = &'a Path>) -> Vec<String> {
+fn links_among<'a>(root: &Path, paths: impl Iterator<Item = &'a Path>) -> Map<String, Value> {
     let mut seen: HashSet<&Path> = HashSet::new();
-    let mut found = Vec::new();
+    let mut found = Map::new();
     for path in paths {
         for part in path.ancestors().take_while(|part| *part != root) {
             if !seen.insert(part) {
                 break;
             }
-            if part.is_symlink() {
-                found.push(part.to_string_lossy().into_owned());
+            if let Ok(target) = fs::read_link(part) {
+                let place = leads_to(part, &target);
+                found.insert(
+                    part.to_string_lossy().into_owned(),
+                    json!([
+                        target.to_string_lossy(),
+                        place.map(|place| place.to_string_lossy().into_owned())
+                    ]),
+                );
             }
         }
     }
     found
 }
 
-/// Takes away the links that a call put on the way to a path. lock writes and deletes
-/// there, and must not do that in the folder or the file that such a link leads to.
-fn without_new_links(root: &Path, path: &Path) -> std::io::Result<()> {
-    let links = known_links();
+#[cfg(unix)]
+fn link(target: &Path, at: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, at)
+}
+
+#[cfg(windows)]
+fn link(target: &Path, at: &Path) -> std::io::Result<()> {
+    if at.parent().unwrap_or(at).join(target).is_dir() {
+        std::os::windows::fs::symlink_dir(target, at)
+    } else {
+        std::os::windows::fs::symlink_file(target, at)
+    }
+}
+
+/// Takes away the links that a call put on the way to a path, and puts back those that it
+/// changed. lock writes and deletes there, and must not do that in the folder or the file
+/// that such a link leads to. Returns whether there was one.
+fn without_new_links(root: &Path, path: &Path) -> std::io::Result<bool> {
+    let places = known_places();
+    let git = git_dir(root);
+    let common = common_dir(&git);
+    let ours = |part: &Path| {
+        [root, &git, &common]
+            .iter()
+            .any(|dir| part != *dir && part.starts_with(dir))
+    };
     let mut parts: Vec<&Path> = path
         .ancestors()
         .take_while(|part| *part != root)
-        .filter(|part| links.is_some() || part.starts_with(root))
+        .filter(|part| places.is_some() || ours(part))
         .collect();
     parts.reverse();
+    let mut changed = false;
     for part in parts {
-        let known = links.as_ref().is_some_and(|links| links.contains(part));
-        if known || !part.is_symlink() {
-            continue;
+        let now = fs::read_link(part).ok();
+        let before = places.as_ref().and_then(|places| places.links.get(part));
+        if let (Some((target, place)), Some(now)) = (before, &now)
+            && target == now
+        {
+            if leads_to(part, now) == *place {
+                continue;
+            }
+            return Err(std::io::Error::other(format!(
+                "the link {} leads somewhere else now",
+                part.display()
+            )));
         }
-        if part == root.join(".git") {
-            return Err(std::io::Error::other(".git is a link now"));
+        if now.is_some() {
+            if part == root.join(".git") {
+                return Err(std::io::Error::other(".git is a link now"));
+            }
+            // Windows removes a link to a folder like a folder. Neither call follows it.
+            fs::remove_file(part).or_else(|_| fs::remove_dir(part))?;
+            changed = true;
         }
-        // Windows removes a link to a folder like a folder. Neither call follows it.
-        fs::remove_file(part).or_else(|_| fs::remove_dir(part))?;
+        if let Some((target, _)) = before
+            && fs::symlink_metadata(part).is_err()
+        {
+            link(target, part)?;
+            changed = true;
+        }
     }
-    Ok(())
+    Ok(changed)
 }
 
-/// The same for every folder that lock reads and cleans up as a whole. Runs before lock
-/// looks into them.
-fn real_folders(root: &Path, snapshot: Option<&Snapshot>) -> Result<(), String> {
-    let strings = |name: &str| -> Vec<PathBuf> {
-        snapshot
-            .and_then(|snapshot| snapshot.manifest.get(name))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(PathBuf::from)
-            .collect()
-    };
-    // A snapshot of an older lock has no such list.
-    *known_links() = snapshot
-        .filter(|snapshot| snapshot.manifest.get("links").is_some())
-        .map(|_| strings("links").into_iter().collect());
+/// Makes sure that lock restores only real places: the folders that it reads and cleans up
+/// as a whole, its own state, and the settings that keep it running. Runs before lock looks
+/// into any of them. Returns the paths that had a new link.
+fn real_places(root: &Path, snapshot: Option<&Snapshot>) -> Result<Vec<String>, String> {
+    let field = |name: &str| snapshot.and_then(|snapshot| snapshot.manifest.get(name));
+    let text = |value: &Value| value.as_str().map(PathBuf::from);
+    // A snapshot of an older lock does not say it.
+    *known_places() = field("links")
+        .and_then(Value::as_object)
+        .map(|links| Places {
+            links: links
+                .iter()
+                .filter_map(|(path, to)| Some((path.into(), (text(&to[0])?, text(&to[1])))))
+                .collect(),
+            shared: field("shared")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(path, id)| Some((path.into(), id.as_str()?.to_string())))
+                .collect(),
+        });
     let git = git_dir(root);
-    let mut folders = strings("stateDirs");
-    folders.extend([
-        git.join("lock").join("runs"),
+    let own = [git.join("lock"), common_dir(&git).join("lock")];
+    let mut paths = vec![
+        own[0].join("runs"),
+        own[1].clone(),
         git.join("hooks"),
         root.join(APPROVALS),
-    ]);
-    for folder in folders {
-        without_new_links(root, &folder)
-            .map_err(|error| format!("could not restore {}: {error}", folder.display()))?;
+        root.join(FILE_LOCKS),
+    ];
+    match snapshot {
+        Some(snapshot) => {
+            let dirs = field("stateDirs").and_then(Value::as_array);
+            paths.extend(dirs.into_iter().flatten().filter_map(text));
+            paths.extend(HOOK_CONFIGS.map(|path| root.join(path)));
+            paths.extend(config_files(root));
+            paths.extend(snapshot.field("preCommit").map(|path| root.join(path)));
+            let external = field("external").and_then(Value::as_object);
+            paths.extend(
+                external
+                    .into_iter()
+                    .flat_map(|files| files.keys())
+                    .map(PathBuf::from),
+            );
+        }
+        None => {
+            // A link in the commit hook may be the person's own. Following it out of the
+            // repository would change a file that is not part of it.
+            let home = canonical_existing(root);
+            let hook = git_hooks_dir(root).map(|dir| commit_script(&dir))?;
+            if hook.is_symlink()
+                && !canonical_existing(&hook)
+                    .zip(home)
+                    .is_some_and(|(hook, home)| hook.starts_with(home))
+            {
+                paths.push(hook);
+            }
+        }
     }
-    Ok(())
+    let mut changed = Vec::new();
+    let mut clear = |path: &Path| match without_new_links(root, path) {
+        Ok(true) => {
+            changed.push(shown(root, path));
+            Ok(())
+        }
+        Ok(false) => Ok(()),
+        Err(error) => Err(format!("could not restore {}: {error}", path.display())),
+    };
+    for path in paths {
+        clear(&path)?;
+    }
+    // lock makes no links in its own folders.
+    for dir in &own {
+        let mut files = Vec::new();
+        collect(dir, None, &mut files);
+        for file in files.iter().filter(|file| file.is_symlink()) {
+            clear(file)?;
+        }
+    }
+    changed.dedup();
+    Ok(changed)
+}
+
+fn shown(root: &Path, path: &Path) -> String {
+    let path = path.strip_prefix(root).unwrap_or(path);
+    path.to_string_lossy().replace('\\', "/")
 }
 
 fn count(bytes: Option<&[u8]>, needle: &str) -> usize {
@@ -1788,12 +1948,12 @@ fn finish_broken(root: &Path, name: &str) -> Result<String, String> {
 /// not committed are dropped, and the commit hook is put back. Nothing the call wrote is
 /// trusted.
 fn fail_closed(root: &Path, origin: Option<Origin>) -> Result<String, String> {
-    real_folders(root, None)?;
+    real_places(root, None)?;
     ask::drop_tickets(root);
     pending::forget_approvals(root);
     let notes = clone_notes(root);
-    let _ = fs::create_dir_all(notes.parent().unwrap_or(&notes));
-    fs::write(&notes, "").map_err(|error| format!("could not reset lock's notes: {error}"))?;
+    overwrite(root, &notes, b"")
+        .map_err(|error| format!("could not reset lock's notes: {error}"))?;
     let origin = match origin {
         Some(origin) => origin,
         None => Origin {
@@ -1890,9 +2050,8 @@ fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
 /// although another one fails, HEAD first: comparing with a commit that the call made
 /// would find nothing. Returns what it put back, one line each.
 fn recover(root: &Path, origin: Origin, snapshot: Option<&Snapshot>) -> Result<String, String> {
-    let mut lines = Vec::new();
     let mut errors: Vec<String> = Vec::new();
-    real_folders(root, snapshot)?;
+    let mut lines = real_places(root, snapshot)?;
     if let Some(snapshot) = snapshot {
         match restore_state(root, snapshot) {
             Ok(state) => lines.extend(state),
@@ -2022,6 +2181,8 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
     let mut changed = Vec::new();
     let mut failed = None;
     for path in paths {
+        without_new_links(root, &path)
+            .map_err(|error| format!("could not restore {}: {error}", path.display()))?;
         let key = path.to_string_lossy();
         let before = recorded
             .get(key.as_ref())
@@ -2046,17 +2207,12 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
         {
             continue;
         }
-        let done = match &before {
-            Some(bytes) => overwrite(root, &path, bytes),
-            None => fs::remove_file(&path),
-        };
         // The other files go back all the same.
-        if let Err(error) = done {
+        if let Err(error) = set(root, &path, before.as_deref()) {
             failed = Some(format!("could not restore {key}: {error}"));
             continue;
         }
-        let shown = path.strip_prefix(&base).unwrap_or(&path);
-        changed.push(shown.to_string_lossy().replace('\\', "/"));
+        changed.push(shown(&base, &path));
     }
     match failed {
         Some(error) => Err(error),
@@ -2147,8 +2303,7 @@ fn restore_configs(root: &Path, snapshot: &Snapshot) -> Result<(), String> {
             Some(name) => {
                 fs::read(snapshot.dir.join(name)).and_then(|bytes| overwrite(root, &path, &bytes))
             }
-            None if path.exists() => fs::remove_file(&path),
-            None => Ok(()),
+            None => remove(root, &path),
         };
         done.map_err(|error| format!("could not restore {shown}: {error}"))?;
     }
@@ -2190,11 +2345,8 @@ fn restore_settings(root: &Path, snapshot: &Snapshot) -> Result<Settings, String
                 .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
         };
         if guard::weakens(kind, text(&before).as_deref(), text(&now).as_deref()) {
-            match &before {
-                Some(bytes) => overwrite(root, &full, bytes),
-                None => fs::remove_file(&full),
-            }
-            .map_err(|error| format!("could not restore {path}: {error}"))?;
+            set(root, &full, before.as_deref())
+                .map_err(|error| format!("could not restore {path}: {error}"))?;
             // Lock cannot tell whether the command or a person outside it made this
             // change while the command ran, so it does not throw the change away: it
             // keeps it for `lock approve`, where a person can apply it again.
@@ -2243,9 +2395,11 @@ fn restore_settings(root: &Path, snapshot: &Snapshot) -> Result<Settings, String
 fn settle_merge(
     root: &Path,
     snapshot: &Snapshot,
+    unlinked: Vec<String>,
     state_note: Option<String>,
 ) -> Result<Option<String>, String> {
-    let mut undone = restore_hook_files(root, snapshot)?;
+    let mut undone = unlinked;
+    undone.extend(restore_hook_files(root, snapshot)?);
     undone.extend(restore_settings(root, snapshot)?.undone);
     let mut head = HeadMove::new(root, snapshot.origin(), Some(snapshot));
     let note = head.undo()?;
@@ -2288,7 +2442,7 @@ fn settle_merge(
 }
 
 fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
-    real_folders(root, Some(snapshot))?;
+    let unlinked = real_places(root, Some(snapshot))?;
     // lock's own state goes back first, whatever else the call did.
     let state = restore_state(root, snapshot)?;
     let state_note = (!state.is_empty()).then(|| {
@@ -2299,9 +2453,9 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     });
     if snapshot.manifest.get("inProgress") == Some(&Value::Bool(true)) && in_progress(root) {
         // A merge or rebase stopped on a conflict; the commit hook judges the result.
-        return settle_merge(root, snapshot, state_note);
+        return settle_merge(root, snapshot, unlinked, state_note);
     }
-    let mut undone: Vec<String> = Vec::new();
+    let mut undone: Vec<String> = unlinked;
     let mut put_back: Vec<ask::Ask> = Vec::new();
     let copied = snapshot.files();
 
@@ -2346,6 +2500,8 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     undone.extend(restore_hook_files(root, snapshot)?);
     let settings = restore_settings(root, snapshot)?;
     undone.extend(settings.undone);
+    undone.sort();
+    undone.dedup();
 
     let mut judge = Judge {
         root,
