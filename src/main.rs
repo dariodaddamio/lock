@@ -19,6 +19,7 @@ mod card;
 mod doctor;
 mod guard;
 mod head;
+mod history;
 mod hook;
 mod install;
 mod owner;
@@ -127,11 +128,13 @@ fn check(args: &[String]) -> Result<i32, String> {
                 asked_by: None,
                 agent_says: None,
             };
+            let commit = problem.commit.as_deref();
             eprintln!(
-                "  {}  {}  {}",
+                "  {}  {}  {}{}",
                 card::shown_path(path),
                 card::lock_name(id, None),
-                card::summary(&change)
+                card::summary(&change),
+                commit.map_or(String::new(), |commit| format!(" (commit {commit})"))
             );
             let target = if id == WHOLE_FILE { path } else { id };
             if !targets.contains(&target.as_str()) {
@@ -147,6 +150,11 @@ fn check(args: &[String]) -> Result<i32, String> {
                 eprintln!(
                     "The change is committed already. Approve it in your own terminal with\n`{command}`, then commit the new approval.{names}"
                 );
+                if problems.iter().any(|problem| problem.taken_back) {
+                    eprintln!(
+                        "A later commit took a change back, but the commit with it is still in the history. If you do not want to approve it, combine the commits, for example with `git rebase -i`."
+                    );
+                }
             }
             None => {
                 let (command, names) = card::approve_command(None, &targets, cfg!(unix));

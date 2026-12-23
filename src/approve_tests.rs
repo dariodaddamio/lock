@@ -48,6 +48,7 @@ fn item(path: &str, id: &str, pending: bool, after: Option<&str>) -> Candidate {
         setting: None,
         note: "Approved launch copy".into(),
         place: WORKTREE,
+        commit: None,
     }
 }
 

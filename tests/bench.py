@@ -4,7 +4,7 @@ Usage: python tests/bench.py <path to the lock binary> [runs]
 
 Each number is the wall time of one lock process, from start to exit, as an agent or
 git would run it. The script prints a Markdown table with the median and the 95th
-percentile of each case, and a second one for checks that need the approval history.
+percentile of each case, and a second one for checks that read the history.
 """
 import hashlib
 import json
@@ -104,7 +104,7 @@ def cases(repo):
     ]
 
 
-USED, CHANGES = 5_000, 100
+USED, CHANGES, COMMITS = 5_000, 100, 2_000
 
 
 def region(n, text):
@@ -142,6 +142,30 @@ def approved(root):
     return repo
 
 
+def long_branch(root):
+    """A branch with many commits. Most change files without a lock, and one in ten changes
+    a file next to its locked region."""
+    repo = build(root, 1_000, 30)
+    git(repo, "checkout", "-qb", "topic")
+    texts = {}
+    stream = []
+    for n in range(COMMITS):
+        stream.append(f"commit refs/heads/topic\ncommitter bench <bench@example.com> {1_700_000_000 + n} +0000\n"
+                      f"data 1\nc\n" + ("from refs/heads/topic^0\n" if n == 0 else ""))
+        numbers = {30 + (n * 7 + step * 13) % 900 for step in range(3)}
+        if n % 10 == 0:
+            numbers.add(n // 10 % 30)
+        for number in sorted(numbers):
+            path = f"src/dir{number % 50}/file{number}.ts"
+            text = texts.get(path) or (repo / path).read_text()
+            texts[path] = text = f"// {n}\n{text}"
+            stream.append(f"M 100644 inline {path}\ndata {len(text)}\n{text}\n")
+    subprocess.run(["git", "fast-import", "--quiet"], cwd=repo, check=True,
+                   input="".join(stream).encode())
+    git(repo, "reset", "-q", "--hard")
+    return repo
+
+
 def main():
     size = os.path.getsize(LOCK)
     print(f"lock binary: {size / 1024:.0f} KB ({sys.platform}), {RUNS} runs per case\n")
@@ -175,20 +199,24 @@ def main():
         cells = [f"{results[(name, label)][0]:.0f} ms (p95 {results[(name, label)][1]:.0f})"
                  for label, _, _ in SIZES]
         print(f"| {name} | " + " | ".join(cells) + " |")
-    root = tempfile.mkdtemp(prefix="lock-bench-")
-    try:
-        repo = approved(root)
-        print(f"\n| With {USED:,} used approvals | Time |\n| --- | --- |")
-        for name, args in [
-            ("Commit check of an approved change", ["check", "--staged"]),
-            (f"CI check of {CHANGES} commits with an approved change each",
-             ["check", "--base", "main"]),
-        ]:
-            subprocess.run([LOCK, *args], cwd=repo, check=True, capture_output=True, timeout=60)
-            median, p95 = measure([LOCK, *args], None, repo, runs=min(RUNS, 10))
-            print(f"| {name} | {median:.0f} ms (p95 {p95:.0f}) |")
-    finally:
-        remove(root)
+    base = ["check", "--base", "main"]
+    print("\n| Checks that read the history | Time |\n| --- | --- |")
+    for make, checks in [
+        (approved, [(f"Commit check of an approved change, {USED:,} used approvals",
+                     ["check", "--staged"]),
+                    (f"CI check of {CHANGES} commits with an approved change each, "
+                     f"{USED:,} used approvals", base)]),
+        (long_branch, [(f"CI check of {COMMITS:,} commits without a locked change", base)]),
+    ]:
+        root = tempfile.mkdtemp(prefix="lock-bench-")
+        try:
+            repo = make(root)
+            for name, args in checks:
+                subprocess.run([LOCK, *args], cwd=repo, check=True, capture_output=True, timeout=60)
+                median, p95 = measure([LOCK, *args], None, repo, runs=min(RUNS, 10))
+                print(f"| {name} | {median:.0f} ms (p95 {p95:.0f}) |")
+        finally:
+            remove(root)
 
 
 main()

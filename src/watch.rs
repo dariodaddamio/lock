@@ -20,6 +20,7 @@
 use crate::ask;
 use crate::guard;
 use crate::head;
+use crate::history::Branch;
 use crate::hook::{HOOK_CONFIGS, canonical_existing, common_dir, protected_dirs};
 use crate::install::{
     commit_script, git_hooks_dir, husky_scripts, keep_git_hook, keeps_check, runs_check,
@@ -33,7 +34,7 @@ use crate::repo::{
     APPROVALS, Approval, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals,
     committed_approvals, disk_approvals, disk_locks, epoch_seconds, git, git_dir, git_text,
     inventory, leads, lock_state, parse_approval, parse_file_locks, read_disk, unsupported_among,
-    violations, violations_to_repair,
+    used_approvals, violations_between, violations_to_repair,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -1640,16 +1641,54 @@ impl HeadMove<'_> {
             .collect())
     }
 
-    fn check(&mut self, old: &str, new: &str) -> Result<bool, String> {
-        let base = git_text(self.root, &["merge-base", old, new])?;
-        let head = View::Commit(new.to_string());
-        Ok(violations(self.root, &head, &base)?.is_empty()
-            && self.unknown_approvals(Some(&base), &head)?.is_empty())
+    /// Whether every approval that these commits bring is known, also when a later one of
+    /// them deleted it.
+    fn knows_all(&mut self, branch: &Branch) -> Result<bool, String> {
+        for record in branch.brought() {
+            match record {
+                Some(record) if self.known()?.contains(&record.print()) => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
     }
 
-    /// Whether the first commit of a branch holds locked text as it was before the call.
+    fn check(&mut self, old: &str, new: &str) -> Result<bool, String> {
+        let root = self.root;
+        let base = git_text(root, &["merge-base", old, new])?;
+        let head = View::Commit(new.to_string());
+        if !violations_between(root, &base, new)?.is_empty()
+            || !self.unknown_approvals(Some(&base), &head)?.is_empty()
+        {
+            return Ok(false);
+        }
+        // Commits that a fetch brought are not the work of this call. Only what they add up
+        // to counts, which was compared above.
+        let (fetched, _) = fetched(root)?;
+        let mut branch = Branch::read(root, Some(&base), new, &fetched)?;
+        Ok(self.knows_all(&branch)?
+            && branch
+                .unapproved(|| used_approvals(root, &base))?
+                .is_empty())
+    }
+
+    /// Whether the first commits of a branch hold locked text as it was before the call.
     /// There is no commit to compare with, only the copy.
     fn check_first(&mut self, new: &str) -> Result<bool, String> {
+        let (fetched, _) = fetched(self.root)?;
+        let left_out: Vec<String> = fetched.iter().map(|commit| format!("^{commit}")).collect();
+        let mut args = vec!["rev-list", new];
+        args.extend(left_out.iter().map(String::as_str));
+        let added = git_text(self.root, &args)?;
+        for commit in added.lines().chain([new]) {
+            if !self.holds_copy(commit)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn holds_copy(&mut self, new: &str) -> Result<bool, String> {
         let Some(snapshot) = self.snapshot else {
             return Ok(false);
         };
