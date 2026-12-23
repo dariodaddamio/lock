@@ -1,7 +1,76 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - December 23, 2026
 
+This release changes the form of an approval and what the check in CI looks at. Update
+`lock` for everybody, CI included, before you commit the first new approval, because
+0.3.6 and older cannot read it. They refuse the edit or the commit and name a file that
+ends in `update-lock-to-read.json`. Approvals from older versions stay valid. Then run
+`lock install` again in each clone to update the commit check and the Cursor hooks. The
+hooks for Claude Code and Codex are the same as in 0.3.6.
+
+- The same locked change can be approved again. When locked text went from A to B, back
+  to A, and to B again, the third change was refused however often you approved it,
+  because its approval had the name of the first one. Each approval now has its own id
+  and allows one change. It is used up once a commit in the history holds it, so a copy
+  of it, or a revert of a revert, needs a new approval.
+- `lock check --base` and the GitHub Action now check each commit of a branch. They
+  compared only its two ends, so a locked change that a later commit took back was not
+  reported. Each step now needs an approval, or its commit has to leave the branch, for
+  example with `git rebase -i`. The message names the commit.
+- `lock approve --base <ref>` approves changes that are already committed. Before, the
+  failed check in CI told you to run `lock approve`, which then found nothing. The check
+  now prints the whole command, and the approval goes into a new commit. `lock approve`
+  also lists changes that are only staged.
+- On a push of a new branch, the GitHub Action compares with the default branch instead
+  of only with the parent of the last commit.
+- An approval that an agent commits counts only when a person gave it in this clone or
+  when it was fetched from a remote branch. A commit with any other approval is undone.
+  An agent's `git pull` or merge now keeps the approvals that it brings, which `lock`
+  used to delete.
+- A shell command that changes a file with broken lock markers is now checked. `lock` puts
+  back everything from the first marker to the last one, keeps the changes outside it,
+  and tells the agent that the markers are broken. Before, the change stayed.
+- A shell command that only mentions `lock approve` or `lock uninstall`, such as a search
+  or a commit message, now runs. `lock` refused each command that held the words, and now
+  looks at which programs the command starts.
+- What `lock` cannot read or compare is now refused, with a message that says what to do.
+  This covers commits and files that git cannot read, and clones without the whole
+  history, where a commit that needs an approval waits for `git fetch --unshallow`. In CI,
+  check out with `fetch-depth: 0`, as the Team setup page shows.
+- MDX files accept `{/* */}` around a lock marker. They accepted only `<!-- -->`, which
+  MDX 2 and later reject as a syntax error.
+- `lock` works with Husky 9. `lock install` wrote its check to a file that Husky generates
+  again, so the check got lost. It now goes into `.husky/pre-commit`, which you commit. In
+  a clone that is set up, agents can install packages and add steps after the check.
+- `lock install` puts the commit check before the other commands of the pre-commit hook,
+  because one of them could end the hook before the check ran. `lock doctor` now reports a
+  hook as not verified when it is in a form that `lock` does not know, so it can fail
+  where it passed before. `lock install` repairs the usual cases.
+- When `lock` puts back a file that a command moved or deleted, it also restores what you
+  had staged for that file. Before, the staged part was lost.
+- When `lock` puts files back, it no longer writes through a link that the command made,
+  links that were there before stay, and commit hooks stay executable.
+- During a merge or a rebase, `lock` now checks an agent's commits, approvals and changes
+  to the git hooks like at any other time. Locked text in the working files may still
+  change until the commit.
+- A command that starts outside every repository is checked in the project that the agent
+  names. Linked worktrees are checked like the main one.
+- File names are taken exactly as they are. On macOS and Linux, a backslash, a colon, or a
+  space at either end of a name kept `lock` from matching the file to its lock.
+- An agent can add its own hook after the one of `lock` in `~/.codex/hooks.json` and
+  `~/.cursor/hooks.json`. Before, each change to these files was refused.
+- The card says what a change takes away. Taking a path out of `.locks/files.json` was
+  shown as deleting the file, and removing two markers as removing the text between them.
+  It now says that the file or the text stays.
+- The commands that `lock` prints can be pasted into a shell, also when a file name holds
+  spaces or quotes. `lock approve` accepts `--` before a name that starts with a dash.
+- `lock install` says that a running Claude Code session loads the new hooks by itself, and
+  that only Codex and Cursor need a restart.
+- When `lock` is not installed, the Cursor hooks say where to get it. On Windows,
+  PowerShell still shows its own error.
+- The documentation is checked against the code and rewritten for people who are new to
+  `lock`.
 - Many agents in one repository no longer block each other. Each check before a
   shell command held the repository's snapshot lock while it asked git for every
   locked file and copied them, which took seconds on a large repository and more
