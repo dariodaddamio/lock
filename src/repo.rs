@@ -4,7 +4,7 @@
 use crate::head;
 use crate::history::Branch;
 use crate::hook::common_dir;
-use crate::paths::{eq, normalize};
+use crate::paths::{eq, normalize, plain};
 use crate::regions::{self, hash, supports_markers};
 use serde_json::{Value, json};
 use std::cell::{OnceCell, RefCell};
@@ -140,7 +140,7 @@ pub fn index_entries(
 ) -> Result<Vec<(String, String)>, String> {
     let mut command = git_command(root);
     if let Some(index) = index {
-        command.env("GIT_INDEX_FILE", index);
+        command.env("GIT_INDEX_FILE", plain(index));
     }
     let output = command
         .args(["--literal-pathspecs", "ls-files", "-s", "-z", "--"])

@@ -12,6 +12,17 @@ pub fn slash(text: &str) -> String {
     }
 }
 
+/// A resolved path the way other programs write it. Windows resolves `C:/x` to `//?/C:/x`,
+/// which git does not open.
+pub fn plain(path: &Path) -> String {
+    let text = slash(&path.to_string_lossy());
+    match (text.strip_prefix("//?/UNC/"), text.strip_prefix("//?/")) {
+        (Some(share), _) => format!("//{share}"),
+        (None, Some(path)) => path.to_string(),
+        (None, None) => text,
+    }
+}
+
 /// `/c/Users/...` from Git Bash becomes `C:/Users/...` when the root has a drive.
 fn windows_drive(path: &str, root: &str) -> String {
     let bytes = path.as_bytes();
@@ -123,16 +134,8 @@ pub fn relative(root: &Path, cwd: &Path, raw: &str) -> Option<String> {
     if canonical_target.to_str().is_none() {
         return textual();
     }
-    let canonical_root = normalize(
-        slash(&canonical_root.to_string_lossy())
-            .strip_prefix("//?/")
-            .unwrap_or(&slash(&canonical_root.to_string_lossy())),
-    );
-    let canonical_target = normalize(
-        slash(&canonical_target.to_string_lossy())
-            .strip_prefix("//?/")
-            .unwrap_or(&slash(&canonical_target.to_string_lossy())),
-    );
+    let canonical_root = normalize(&plain(&canonical_root));
+    let canonical_target = normalize(&plain(&canonical_target));
     if same(&canonical_root, &canonical_target) {
         Some(String::new())
     } else {

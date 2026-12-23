@@ -20,7 +20,7 @@ is not kept for `lock approve`, and `LOCK_TRACE` does nothing.
 | Around any other agent tool call, such as a shell command or an MCP tool (a tool from a Model Context Protocol server) | Each locked file, the lock configuration, the agent settings, and git's `core.hooksPath`, before and after the call, including when the host reports failure | The change is put back, and the agent is told why. |
 | At the end of a turn | Each command that the agent ran in the background, and each call that never reported back | The locked text is put back. Claude Code and Codex show you a message; Cursor cannot, so `lock` stays quiet there. |
 | Before a commit | Each locked change in the commit | The commit is refused until you approve the change. |
-| In CI | Each locked change since the base branch | The check fails. |
+| In CI | Each locked change in each commit since the base branch | The check fails. |
 
 An agent's edit tool sends the hook the exact text that it wants to replace, so
 `lock` can apply the edit to a copy of the file in memory and compare each locked
@@ -64,7 +64,14 @@ file that holds a lock and differs from the commit recorded at the start of the
 call, and after the call it puts back any locked text that changed without
 approval. It puts back only the locked lines when it can still find the region. If the
 command removed or broke the markers, `lock` puts the whole file back, so the command's
-other changes to that file are lost too. Changes to files without a lock stay.
+other changes to that file are lost too. Changes to files without a lock stay. When a
+command moved or deleted a locked file, `lock` puts back the file and what you had staged
+for it.
+
+`lock` writes and deletes only in real places. If a command put a link in place of a file
+or a folder that `lock` restores, `lock` removes the link and leaves alone what it leads
+to. A link that was there before the command stays, and goes back if the command changed
+where it leads.
 
 A call that runs in the foreground is checked when it finishes. A command that runs in
 the background reports back before it is done, so `lock` checks it when the turn ends,
@@ -80,9 +87,10 @@ hooks, or point git's `core.hooksPath` away from the commit check. An edit that
 would do one of these is refused, and a command that did is undone. Only the parts
 of those files that keep `lock` running count: the hooks, the switches that turn
 them off, plugins and `env` in Claude Code's settings, hook lines in Codex's
-`config.toml`, each lock hook command in a hook file, and `core.hooksPath` and
-`include` sections in a git config. Anything else, such as `core.autocrlf` or the
-model, is never judged or put back.
+`config.toml`, each lock hook in a hook file, and `core.hooksPath` and
+`include` sections in a git config. A lock hook has to keep its event, its place in the
+list, its matcher and its settings. An agent can add another hook after it. Anything
+else, such as `core.autocrlf` or the model, is never judged or put back.
 
 Three hook files in the repository follow a stricter rule. An agent cannot change
 `.codex/hooks.json`, `.cursor/hooks.json`, or `.claude/settings.local.json` at all, even
