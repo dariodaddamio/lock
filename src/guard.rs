@@ -347,8 +347,7 @@ pub fn hooks_paths(root: &Path) -> HooksPaths {
         ],
     ) {
         let fields: Vec<&str> = output.split('\0').collect();
-        for pair in fields.chunks_exact(2) {
-            let (scope, value) = (pair[0], pair[1]);
+        for &[scope, value] in fields.as_chunks::<2>().0 {
             if value.is_empty() {
                 continue;
             }
