@@ -33,9 +33,9 @@ use crate::regions::{
 };
 use crate::repo::{
     APPROVALS, Approval, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals,
-    committed_approvals, disk_approvals, disk_locks, epoch_seconds, git, git_dir, git_text,
-    inventory, leads, lock_state, odd_name, parse_approval, parse_file_locks, read_disk,
-    unsupported_among, used_approvals, violations_between, violations_to_repair,
+    committed_approvals, disk_approvals, disk_locks, epoch_seconds, feed, git, git_dir, git_text,
+    index_entries, inventory, leads, lock_state, odd_name, parse_approval, parse_file_locks,
+    read_disk, unsupported_among, used_approvals, violations_between, violations_to_repair,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -52,6 +52,7 @@ const STALE_SECONDS: u64 = 6 * 60 * 60;
 /// minutes), so a foreground snapshot older than this belongs to a call that ended.
 const FOREGROUND_SECONDS: u64 = 30 * 60;
 const MANIFEST: &str = "manifest.json";
+const INDEX: &str = "index";
 /// Agents running at once in one repository queue here; each check holds the lock briefly.
 /// It stays under the hook's own watchdog (`hook::WATCHDOG_SECONDS`), so a check that
 /// waits too long says why instead of only that it took too long.
@@ -495,6 +496,11 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         configs.insert(path.to_string_lossy().into_owned(), entry);
         prepared.sources.push((path, fingerprint(bytes.as_deref())));
     }
+    let index = index_state(root);
+    if let Some(bytes) = read_disk(&git_dir(root).join("index"))? {
+        fs::write(dir.join(INDEX), bytes)
+            .map_err(|error| format!("could not copy the index: {error}"))?;
+    }
     prepared.listed = listing(root, &state_dirs, &pre_commit)?;
     crate::trace::step("prepare: copied settings and state");
     let (local, global) = guard::hooks_paths(root);
@@ -540,7 +546,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "agentSays": crate::card::requester().1,
         "owner": crate::owner::current(),
         "inProgress": in_progress(root),
-        "index": index_state(root),
+        "index": index,
         "branch": head::branch(root),
         "executable": executable,
         "links": links,
@@ -571,6 +577,7 @@ impl Prepared {
             .all(|(path, print)| fingerprint(fs::read(path).ok().as_deref()) == *print)
             && head::head(root).is_ok_and(|head| field("head") == Some(&json!(head)))
             && field("inProgress") == Some(&json!(in_progress(root)))
+            && field("index") == Some(&json!(index_state(root)))
             && listing(root, &protected_dirs(root), pre_commit).as_ref() == Ok(&self.listed)
     }
 
@@ -2483,6 +2490,70 @@ fn settle_merge(
     Ok((!lines.is_empty()).then(|| lines.join("\n\n")))
 }
 
+const EMPTY_BLOBS: [&str; 2] = [
+    "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
+];
+
+fn restore_index(root: &Path, snapshot: &Snapshot, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let head = head::head(root)?;
+    if head.as_deref() != snapshot.field("head") {
+        let mut args = vec!["--literal-pathspecs", "reset", "-q", "--"];
+        args.extend(paths.iter().map(String::as_str));
+        return git(root, &args).map(|_| ());
+    }
+    let copy = snapshot.dir.join(INDEX);
+    let before = if copy.exists() {
+        index_entries(root, Some(&copy), paths)?
+    } else {
+        Vec::new()
+    };
+    let now = index_entries(root, None, paths)?;
+    let mut input = String::new();
+    let mut announced = Vec::new();
+    for path in paths {
+        let of = |entries: &[(String, String)]| -> Vec<String> {
+            let entries = entries.iter().filter(|(_, name)| name == path);
+            entries.map(|(entry, _)| entry.clone()).collect()
+        };
+        let (old, new) = (of(&before), of(&now));
+        if old == new {
+            continue;
+        }
+        let object = |entry: &String| entry.split(' ').nth(1).map(str::to_string);
+        let length = old
+            .iter()
+            .chain(&new)
+            .find_map(object)
+            .map_or(40, |id| id.len());
+        input.push_str(&format!("0 {}\t{path}\0", "0".repeat(length)));
+        let is_empty = |entry| object(entry).is_some_and(|id| EMPTY_BLOBS.contains(&id.as_str()));
+        if old.iter().any(is_empty)
+            && read_disk(&root.join(path))?.is_some_and(|bytes| !bytes.is_empty())
+            && committed(root, head.as_deref(), path)?.is_none()
+        {
+            announced.push(path.as_str());
+            continue;
+        }
+        for entry in old {
+            input.push_str(&format!("{entry}\t{path}\0"));
+        }
+    }
+    if input.is_empty() {
+        return Ok(());
+    }
+    feed(root, &["update-index", "-z", "--index-info"], input)?;
+    if !announced.is_empty() {
+        let mut args = vec!["--literal-pathspecs", "add", "-f", "-N", "--"];
+        args.extend(announced);
+        git(root, &args)?;
+    }
+    Ok(())
+}
+
 fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     let unlinked = real_places(root, Some(snapshot))?;
     // lock's own state goes back first, whatever else the call did.
@@ -2735,13 +2806,9 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     }
 
     // A move such as git mv also stages the deletion of the old path. With the file
-    // back on disk, its index entry goes back to HEAD too, so git status shows no
-    // staged move. A copy that the command made at a new path stays.
-    if !brought_back.is_empty() {
-        let mut args = vec!["reset", "-q", "--"];
-        args.extend(brought_back.iter().map(String::as_str));
-        let _ = git(root, &args);
-    }
+    // back on disk, its index entry goes back too, so git status shows no staged move.
+    // A copy that the command made at a new path stays.
+    let staged = restore_index(root, snapshot, &brought_back);
 
     // What lock could not tell matters only when it put something back.
     let doubts = judge.head.doubts;
@@ -2776,7 +2843,13 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     }
     if !brought_back.is_empty() {
         lines.push(format!(
-            "lock: the command moved or deleted {}, so lock put it back and unstaged the move. Moving or deleting locked text needs the user's approval. A copy the command made at a new path is still there.",
+            "lock: the command moved or deleted {}, so lock put it back. Moving or deleting locked text needs the user's approval. A copy the command made at a new path is still there.",
+            brought_back.join(", ")
+        ));
+    }
+    if let Err(error) = staged {
+        lines.push(format!(
+            "lock could not put back what was staged for {}: {error}. Ask the user to look at `git status`.",
             brought_back.join(", ")
         ));
     }
