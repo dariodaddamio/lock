@@ -2,14 +2,21 @@
 
 use std::path::{Path, PathBuf};
 
-fn slash(text: &str) -> String {
-    text.replace('\\', "/")
+/// A path with forward slashes. Only Windows separates folders with a backslash; elsewhere
+/// it is a part of a name.
+pub fn slash(text: &str) -> String {
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.to_string()
+    }
 }
 
 /// `/c/Users/...` from Git Bash becomes `C:/Users/...` when the root has a drive.
 fn windows_drive(path: &str, root: &str) -> String {
     let bytes = path.as_bytes();
-    if root.as_bytes().get(1) == Some(&b':')
+    if cfg!(windows)
+        && root.as_bytes().get(1) == Some(&b':')
         && bytes.len() >= 3
         && bytes[0] == b'/'
         && bytes[1].is_ascii_alphabetic()
@@ -40,7 +47,7 @@ pub(crate) fn normalize(path: &str) -> String {
 }
 
 fn is_absolute(path: &str) -> bool {
-    path.starts_with('/') || path.as_bytes().get(1) == Some(&b':')
+    path.starts_with('/') || cfg!(windows) && path.as_bytes().get(1) == Some(&b':')
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -64,7 +71,7 @@ pub fn under(path: &str, dir: &str) -> bool {
 pub fn relative(root: &Path, cwd: &Path, raw: &str) -> Option<String> {
     let root_path = root.to_path_buf();
     let root = normalize(&slash(&root_path.to_string_lossy()));
-    let raw = windows_drive(&slash(raw.trim()), &root);
+    let raw = windows_drive(&slash(raw), &root);
     let full = if is_absolute(&raw) {
         normalize(&raw)
     } else {
@@ -113,6 +120,9 @@ pub fn relative(root: &Path, cwd: &Path, raw: &str) -> Option<String> {
     let (Ok(canonical_root), Ok(canonical_target)) = (canonical_root, canonical_target) else {
         return textual();
     };
+    if canonical_target.to_str().is_none() {
+        return textual();
+    }
     let canonical_root = normalize(
         slash(&canonical_root.to_string_lossy())
             .strip_prefix("//?/")

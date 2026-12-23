@@ -10,7 +10,7 @@ use crate::paths::{eq, relative, under};
 use crate::regions::{hash, regions, supports_markers, text_left};
 use crate::repo::{
     APPROVALS, FILE_LOCKS, WHOLE_FILE, disk_approvals, disk_locks, enclosing_roots, find_root,
-    git_dir, parse_file_locks, read_disk,
+    git_dir, one_line, parse_file_locks, read_disk,
 };
 use crate::{guard, install, patch, pending, shell, watch};
 use serde_json::{Value, json};
@@ -588,11 +588,13 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
     };
     let refusals = judge_all(&root, &protected, &changes)?;
     if refusals.is_empty() {
-        // A hard link to a file locked as a whole is another path to the same bytes, so
-        // the edit is let through and checked by what it changed, like a shell command.
-        if changes
-            .iter()
-            .any(|change| may_alias_locked_file(&root, &change.path))
+        // A hard link to a file locked as a whole is another path to the same bytes, and a
+        // diff can name and move files in ways that lock does not replay. So the edit is let
+        // through and checked by what it changed, like a shell command.
+        if is_diff(input)
+            || changes
+                .iter()
+                .any(|change| may_alias_locked_file(&root, &change.path))
         {
             watch::before(
                 &root,
@@ -669,6 +671,7 @@ fn decide_nested_edit(
         // A tool lock cannot read, or an edit that may go through a hard link to a
         // file locked as a whole, is checked by what it changed.
         if changes.is_empty()
+            || is_diff(input)
             || changes
                 .iter()
                 .any(|change| may_alias_locked_file(root, &change.path))
@@ -875,7 +878,7 @@ pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
         && let Ok(output) = crate::repo::git(root, &["rev-parse", "--git-path", "hooks"])
         && let Ok(path) = String::from_utf8(output)
     {
-        let path = PathBuf::from(path.trim());
+        let path = PathBuf::from(one_line(&path));
         let path = root.join(path);
         if install::husky_scripts(&path).is_some() {
             dirs.extend(guard::husky_settings());
@@ -892,7 +895,7 @@ pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
 pub(crate) fn common_dir(git: &Path) -> PathBuf {
     match fs::read_to_string(git.join("commondir")) {
         Ok(text) => {
-            let dir = PathBuf::from(text.trim());
+            let dir = PathBuf::from(one_line(&text));
             if dir.is_absolute() {
                 dir
             } else {
@@ -996,18 +999,33 @@ fn patch_paths(patch: &str) -> Vec<String> {
                 "*** Move to: ",
                 "--- ",
                 "+++ ",
+                "rename from ",
+                "rename to ",
+                "copy to ",
             ]
             .iter()
             .find_map(|prefix| line.strip_prefix(prefix))
         })
-        .map(|path| {
-            path.trim()
-                .trim_start_matches("a/")
-                .trim_start_matches("b/")
-                .to_string()
+        .flat_map(|path| {
+            let path = path.split('\t').next().unwrap_or(path);
+            let short = |path: &'_ str| {
+                ["a/", "b/"]
+                    .iter()
+                    .find_map(|side| path.strip_prefix(side))
+                    .map(str::to_string)
+            };
+            let mut names = vec![path.to_string(), path.trim().to_string()];
+            names.extend(short(path));
+            names.extend(short(path.trim()));
+            names.dedup();
+            names
         })
         .filter(|path| path != "/dev/null")
         .collect()
+}
+
+fn is_diff(input: &Value) -> bool {
+    patch_input(input).is_some_and(|patch| !patch.starts_with("*** Begin Patch"))
 }
 
 fn looks_like_patch(text: &str) -> bool {

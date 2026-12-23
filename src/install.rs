@@ -9,6 +9,7 @@
 //! the error of PowerShell. A POSIX shell runs the words between the
 //! backticks as a command, which is only a comment and gives nothing.
 
+use crate::paths::slash;
 use crate::regions::hash;
 use crate::repo::{git_text, read_disk};
 use serde_json::{Map, Value, json};
@@ -253,8 +254,8 @@ fn cursor(root: &Path) -> Result<String, String> {
 
 /// A path as the person reads it: from the repository root, with forward slashes.
 fn shown(root: &Path, path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    let base = root.to_string_lossy().replace('\\', "/");
+    let text = slash(&path.to_string_lossy());
+    let base = slash(&root.to_string_lossy());
     text.strip_prefix(&format!("{}/", base.trim_end_matches('/')))
         .map_or(text.clone(), str::to_string)
 }

@@ -93,8 +93,14 @@ pub fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     })
 }
 
+/// Text without the line break at its end. Spaces stay, because a path can end with one.
+pub fn one_line(text: &str) -> &str {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    text.strip_suffix('\r').unwrap_or(text)
+}
+
 pub fn git_text(root: &Path, args: &[&str]) -> Result<String, String> {
-    git(root, args).map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+    git(root, args).map(|bytes| one_line(&String::from_utf8_lossy(&bytes)).to_string())
 }
 
 /// The names in a list that git ends with NUL, and apart from them those that are not
@@ -506,7 +512,8 @@ pub struct Entry {
     pub hash: Option<String>,
 }
 
-/// Whole-file locks listed in `.locks/files.json`.
+/// Whole-file locks listed in `.locks/files.json`. A person on Windows may write a path with
+/// backslashes, and on other systems a name may hold one, so there both readings are locked.
 pub fn parse_file_locks(bytes: Option<&[u8]>) -> Result<Vec<String>, String> {
     let Some(bytes) = bytes else {
         return Ok(Vec::new());
@@ -517,32 +524,31 @@ pub fn parse_file_locks(bytes: Option<&[u8]>) -> Result<Vec<String>, String> {
         .get("files")
         .and_then(Value::as_array)
         .ok_or_else(|| format!("{FILE_LOCKS} must look like {{\"files\": [\"path\", ...]}}"))?;
-    files
-        .iter()
-        .map(|item| {
-            item.as_str()
-                .map(|path| {
-                    let original = path.to_string();
-                    let normalized = path.replace('\\', "/");
-                    let mut depth = 0;
-                    for part in normalized.split('/') {
-                        match part {
-                            "" | "." => {}
-                            ".." if depth == 0 => {
-                                return Err(format!(
-                                    "{FILE_LOCKS} lists escaping path entry {original}"
-                                ));
-                            }
-                            ".." => depth -= 1,
-                            _ => depth += 1,
-                        }
-                    }
-                    Ok(normalize(&normalized))
-                })
-                .ok_or_else(|| format!("{FILE_LOCKS} lists something that is not a path"))
-                .and_then(|path| path)
-        })
-        .collect()
+    let inside = |path: &str| {
+        let mut depth = 0;
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." if depth == 0 => {
+                    return Err(format!("{FILE_LOCKS} lists escaping path entry {path}"));
+                }
+                ".." => depth -= 1,
+                _ => depth += 1,
+            }
+        }
+        Ok(normalize(path))
+    };
+    let mut found = Vec::new();
+    for item in files {
+        let path = item
+            .as_str()
+            .ok_or_else(|| format!("{FILE_LOCKS} lists something that is not a path"))?;
+        found.push(inside(&path.replace('\\', "/"))?);
+        if !cfg!(windows) && path.contains('\\') {
+            found.push(inside(path)?);
+        }
+    }
+    Ok(found)
 }
 
 /// The whole-file locks as the working tree lists them.
@@ -998,10 +1004,11 @@ pub fn disk_approvals<'a>(
         .flatten()
         .flatten()
     {
-        let name = item.file_name().to_string_lossy().into_owned();
-        if !name.ends_with(".json") {
-            continue;
-        }
+        let name = match item.file_name().into_string() {
+            Ok(name) if name.ends_with(".json") => name,
+            Err(name) if !lenient => return Err(odd_name(&name.to_string_lossy())),
+            _ => continue,
+        };
         let record = match fs::read(item.path())
             .map_err(|error| format!("{name}: {error}"))
             .and_then(|bytes| parse_approval(&name, &bytes))
@@ -1377,9 +1384,9 @@ pub fn git_dir(root: &Path) -> PathBuf {
     let dot_git = root.join(".git");
     if dot_git.is_file()
         && let Ok(text) = fs::read_to_string(&dot_git)
-        && let Some(dir) = text.trim().strip_prefix("gitdir:")
+        && let Some(dir) = one_line(&text).strip_prefix("gitdir:")
     {
-        let dir = PathBuf::from(dir.trim());
+        let dir = PathBuf::from(dir.strip_prefix(' ').unwrap_or(dir));
         return if dir.is_absolute() {
             dir
         } else {
