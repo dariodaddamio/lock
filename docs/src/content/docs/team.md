@@ -68,7 +68,7 @@ was used before. Without it, versions after 0.3.6 fail and say so.
 | Input | Default | What it sets |
 | --- | --- | --- |
 | `version` | The tag after `@`, here `v0.3.6` | The release to download. Set it if you pin the action to a commit or a branch, because a release exists only for a tag. |
-| `base` | On a pull request, its base branch. On a push, the commit before the push, or the parent commit if there is none, such as for a new branch. | The ref to compare with. The check starts at the commit where the two histories split. |
+| `base` | On a pull request, its base branch. On a push, the commit before the push. For a new branch, the default branch, and in versions up to 0.3.6 the parent commit. | The ref to compare with. The check starts at the commit where the two histories split. |
 
 Then make the `locks` job a required status check for the main branch, in the branch
 protection rule on GitHub. Without that, a pull request can be merged while the check is

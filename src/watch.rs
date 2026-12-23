@@ -1780,6 +1780,16 @@ impl HeadMove<'_> {
         Ok(())
     }
 
+    fn had_branch(&self, branch: &str) -> bool {
+        let log = common_dir(&git_dir(self.root)).join("logs").join(branch);
+        let changed = |path: &Path| fs::metadata(path).and_then(|found| found.modified()).ok();
+        self.snapshot.is_some_and(|snapshot| {
+            changed(&log)
+                .zip(changed(&snapshot.dir.join(MANIFEST)))
+                .is_some_and(|(branch, call)| branch < call)
+        })
+    }
+
     /// Takes HEAD back to where it was when it moved through a commit that lock does not
     /// accept. The other changes of those commits stay staged.
     fn undo(&mut self) -> Result<Option<String>, String> {
@@ -1797,9 +1807,10 @@ impl HeadMove<'_> {
         let cannot =
             |error: String| format!("could not undo commits that skipped the lock hook: {error}");
         let note = match (self.old.clone(), new, now_on) {
-            (Some(old), Some(new), _) => {
+            (Some(old), Some(new), now_on) => {
                 let ancestor = git(root, &["merge-base", "--is-ancestor", &old, &new]).is_ok();
-                if ancestor || same_branch {
+                let own = same_branch || !now_on.is_some_and(|branch| self.had_branch(&branch));
+                if own && (ancestor || same_branch) {
                     let commits = git_text(root, &["log", "--format=%h", &format!("{old}..{new}")])
                         .unwrap_or_default();
                     // git refuses a soft reset while a merge is in progress.
@@ -1815,7 +1826,7 @@ impl HeadMove<'_> {
                 } else {
                     self.do_not_accept(Some(&new))?;
                     return Ok(Some(format!(
-                        "lock: HEAD moved with locked changes; `lock check --base {old}` fails, so lock could not undo the commits. Locked text goes back to what it was before them, and agents cannot commit on top of them. The user can approve the changes with `lock approve --base {old}` and commit the approval.\n"
+                        "lock: HEAD moved with locked changes; `lock check --base {old}` fails, and lock left the commits as they are. Locked text goes back to what it was before them, and agents cannot commit on top of them. The user can approve the changes with `lock approve --base {old}` and commit the approval.\n"
                     )));
                 }
             }

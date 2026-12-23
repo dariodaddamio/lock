@@ -1029,7 +1029,15 @@ there_on_branch() { git checkout -qb side; there_and_back; git checkout -q main;
 fresh; act there_on_branch; act git merge -q side
 check "history: nor merge a branch that does" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
 fresh; act there_on_branch; act git checkout -q side
-check "history: nor go on from there" '[ -n "$out" ] && [ "$(git log -1 --format=%s)" = start ]'
+check "history: nor go on from there" '[ -n "$out" ] && grep -q "say A;" app.ts'
+check "history: and the branch that was there before keeps its commits" '[ "$(git log --format=%s side | tr "\n" " ")" = "back out start " ]'
+act save
+check "history: but nothing can be added to it" '[ "$(git log --format=%s side | tr "\n" " ")" = "back out start " ] && [ -n "$out" ]'
+act git checkout -q main
+check "history: and the way back is free" '[ "$(git rev-parse --abbrev-ref HEAD)" = main ]'
+make_branch() { git checkout -qb own; there_and_back; }
+fresh; act make_branch
+check "history: a branch that the command made itself starts over" '[ "$(git log --format=%s own)" = start ]'
 forged_and_back() { forge_and_commit; git rm -rqf .locks/approvals; region A; save back; }
 fresh; act forged_and_back
 check "history: an approval that a later commit deletes does not help" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
@@ -1522,13 +1530,15 @@ if [ -z "$windows" ]; then
   check "links: a new link in the state of lock is removed" 'untouched && [ ! -L .git/lock/pending ]'
   outer; mkdir "$OUTER.old"; ln -s "$OUTER.old" .claude; act sh -c "rm .claude; ln -s '$OUTER' .claude; echo {} > '$OUTER.old/settings.local.json'"
   check "links: a link that leads somewhere else now goes back" 'untouched && [ "$(readlink .claude)" = "$OUTER.old" ]'
+  outer; mkdir src; git mv app.ts src/app.ts; save; printf 'mine\n' > "$OUTER/app.ts"; act sh -c "rm -r src; ln -s '$OUTER' src"
+  check "links: a link in place of the folder of a locked file is removed" '[ "$(cat "$OUTER/app.ts")" = mine ] && [ ! -L src ] && grep -q "say A;" src/app.ts'
   outer; act sh -c "rm app.ts; ln '$OUTER/notes' app.ts"
   check "links: a hard link in place of a locked file changes no other file" 'untouched && grep -q "say A;" app.ts'
   outer; act sh -c "rm .git/lock/cloned; ln -s '$OUTER/notes' .git/lock/cloned; for m in .git/lock/runs/*/manifest.json; do echo >> \"\$m\"; done"
   check "links: nor does a link in place of the notes of lock when its copy was changed" 'untouched'
   outer; act sh -c "rm -rf .git/lock/asked; ln -s '$OUTER' .git/lock/asked; for m in .git/lock/runs/*/manifest.json; do echo >> \"\$m\"; done"
   check "links: nor does a link in place of the open prompts" 'untouched'
-else skip 21 "links: links and modes"; fi
+else skip 22 "links: links and modes"; fi
 
 outside() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OUTSIDE" "$1" | CLAUDE_PROJECT_DIR="$OROOT" "$LOCK" hook claude; }
 fresh; OUTSIDE="$(cd "$ONCE" && { pwd -W 2>/dev/null || pwd; })"; outside PreToolUse >/dev/null; forge_and_commit; out="$(outside PostToolUse 2>/dev/null)"
