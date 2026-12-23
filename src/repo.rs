@@ -388,8 +388,6 @@ fn fits(names: &[&str]) -> bool {
     names.iter().map(|name| name.len() + 3).sum::<usize>() < 16_000
 }
 
-/// Runs a git command that answers a list. One thread writes the list while this one
-/// reads, because git stops reading when nobody takes its answers.
 fn talk<T>(
     root: &Path,
     args: &[&str],
