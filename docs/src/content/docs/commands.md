@@ -7,12 +7,6 @@ inside the repository. Most people use three: `lock install` once in each clone,
 `lock approve` when a change needs an approval, and `lock doctor` when something looks
 wrong.
 
-:::note[Which version this describes]
-This page follows the `main` branch. Version 0.3.6, which the installer downloads, has the
-same commands. In it, `lock approve` has no `--base` and does not list settings changes,
-and `LOCK_TRACE` does nothing.
-:::
-
 ## Set up a clone
 
 | Command | What it does |
@@ -85,7 +79,7 @@ cannot reach the version that `lock update --check` names. Use the installer to 
 | Variable | What it changes, and its default |
 | --- | --- |
 | `LOCK_INSTALL_DIR` | Where the installer puts `lock`. Default: `~/.local/bin`, or `Programs\lock` in `%LOCALAPPDATA%` with PowerShell. |
-| `LOCK_VERSION` | Which release tag the installer downloads, such as `v0.3.6`. Default: the latest release. |
+| `LOCK_VERSION` | Which release tag the installer downloads, such as `v0.4.0`. Default: the latest release. |
 | `LOCK_TRACE` | When set, each hook prints the time of each step to stderr. Default: not set. |
 | `NO_COLOR` | When set to a value that is not empty, `lock approve` prints no colors. Default: not set. |
 | `CLAUDE_CONFIG_DIR` | Where `lock` looks for your Claude Code configuration. Default: `~/.claude`. |

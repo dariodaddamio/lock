@@ -5,13 +5,6 @@ title: How it works
 This page explains how `lock` notices a change to locked text and what it does with it,
 so that you can tell which check caught a change and what it costs in time.
 
-:::note[Which version this describes]
-This page follows the `main` branch. In version 0.3.6, which the installer downloads, a
-check waits 5 seconds for another agent's check, each check verifies all unfinished
-snapshots, and each snapshot expires after 6 hours. A settings change that `lock` put back
-is not kept for `lock approve`, and `LOCK_TRACE` does nothing.
-:::
-
 `lock` checks for changes at five points:
 
 | When | What lock checks | What happens to an unapproved change |
@@ -191,8 +184,8 @@ the time of each step to stderr.
 
 | Size | |
 | --- | --- |
-| Installed binary | 0.95 to 1.3 MB in version 0.3.6, depending on your system |
-| What the installer downloads | 460 to 600 KB in version 0.3.6, depending on your system |
+| Installed binary | 1.5 to 2.2 MB in version 0.4.0, depending on your system |
+| What the installer downloads | About 0.7 to 1 MB in version 0.4.0, depending on your system |
 | Direct dependencies | Three Rust crates: `fs2`, `serde_json`, and `sha2` |
 | An approval file | About 450 bytes |
 | Copies while an agent command runs | One of each locked file that differs from HEAD, in `.git/lock/`, removed when the command ends, or at the end of the turn for a background command |

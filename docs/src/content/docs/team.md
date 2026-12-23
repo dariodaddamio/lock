@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dariodaddamio/lock@v0.3.6
+      - uses: dariodaddamio/lock@v0.4.0
 ```
 
 The action downloads the release named by its tag, compares it with that release's
@@ -67,7 +67,7 @@ was used before. Without it, versions after 0.3.6 fail and say so.
 
 | Input | Default | What it sets |
 | --- | --- | --- |
-| `version` | The tag after `@`, here `v0.3.6` | The release to download. Set it if you pin the action to a commit or a branch, because a release exists only for a tag. |
+| `version` | The tag after `@`, here `v0.4.0` | The release to download. Set it if you pin the action to a commit or a branch, because a release exists only for a tag. |
 | `base` | On a pull request, its base branch. On a push, the commit before the push. For a new branch, the default branch, and in versions up to 0.3.6 the parent commit. | The ref to compare with. The check starts at the commit where the two histories split. |
 
 Then make the `locks` job a required status check for the main branch, in the branch
@@ -102,14 +102,7 @@ prove who approved, so ask that person if you did not expect the change.
 
 ## When the check fails
 
-With `v0.3.6`, the version in the workflow above, the job prints one line for each lock:
-
-```text
-LOCKED src/pricing.ts :: pricing-copy changed without approval. Run `lock approve pricing-copy` in your own terminal, then commit again.
-```
-
-The change is already committed, so `lock approve` alone finds nothing to approve. It needs
-`--base` with the ref that the job compared with. Newer versions print the whole command:
+The job names each lock and prints the command that approves the change:
 
 ```text
 Lock: 1 locked change has no approval:
@@ -117,6 +110,10 @@ Lock: 1 locked change has no approval:
 The change is committed already. Approve it in your own terminal with
 `lock approve --base origin/main pricing-copy`, then commit the new approval.
 ```
+
+The change is already committed, so `lock approve` alone finds nothing to approve. It needs
+`--base` with the ref that the job compared with. Versions up to 0.3.6 print only
+`lock approve pricing-copy` and have no `--base`.
 
 If you did approve the change and the check still fails, the approval may be
 [used up](/lock/using/#how-long-an-approval-lasts).
