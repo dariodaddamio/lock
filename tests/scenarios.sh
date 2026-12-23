@@ -1134,6 +1134,43 @@ if [ -z "$windows" ]; then
 else
   pass=$((pass+2)); echo "ok   read: names with a line break (skipped on this OS)"
 fi
+quoted() { printf '%s' "$1" | sed 's/\\/\\\\/g'; }
+edit_named() { printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s","old_string":"say A;","new_string":"say B;"}}' "$OROOT" "$(quoted "$1")" | (cd "$ONCE" && "$LOCK" hook claude); }
+patch_named() { printf '{"cwd":"%s","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Update File: %s\\n@@\\n-say A;\\n+say B;\\n*** End Patch"}}' "$OROOT" "$(quoted "$1")" | (cd "$ONCE" && "$LOCK" hook codex); }
+diff_tool() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"diff","hook_event_name":"%s","tool_name":"patch_file","tool_input":{"diff":"%s"}}' "$OROOT" "$1" "$2" | "$LOCK" hook claude; }
+if [ -z "$windows" ]; then
+  for odd in 'a\b.ts' ' app.ts' 'c:app.ts' 'dir \x/app.ts' 'a/app.ts'; do
+    fresh; mkdir -p "$(dirname "$odd")"; mv app.ts "$odd"; echo 'say A;' > other.ts; save
+    check "names: an edit of the locked file '$odd' is refused" '[ -n "$(edit_named "$OROOT/$odd")" ] && [ -n "$(edit_named "$odd")" ] && [ -z "$(edit_named other.ts)" ]'
+    check "names: and a patch of it" '[ -n "$(patch_named "$odd")" ] && [ -z "$(patch_named other.ts)" ]'
+    act edit 's/say A;/say B;/' "$odd"
+    check "names: and a command that changes it" 'grep -q "say A;" "$odd" && [ -n "$out" ]'
+  done
+  for odd in 'a\b.json' 'data.json ' ' data.json'; do
+    fresh; cp data.json "$odd"; printf '{"files":["%s"]}\n' "$(quoted "$odd")" > .locks/files.json; save
+    check "names: '$odd' can be locked as a whole" '[ -n "$(edit_named "$odd")" ] && "$LOCK" list | grep -qF "$odd :: file"'
+    act sh -c 'echo changed > "$1"' sh "$odd"
+    check "names: and a command cannot change it" 'grep -q "say A;" "$odd" && [ -n "$out" ]'
+  done
+  fresh; mkdir sub; mv data.json sub/data.json; echo '{"files":["sub\\data.json"]}' > .locks/files.json; save
+  check "names: a list from Windows still locks the file" '[ -n "$(edit_named sub/data.json)" ]'
+  fresh; mv "$ONCE/$ONCE_N" "$ONCE/$ONCE_N "; enter "$ONCE/$ONCE_N "; region B
+  check "names: a repository folder may end with a space" 'refused && case "$out" in *app.ts*) true;; *) false;; esac'
+  fresh; git config core.hooksPath 'my\hooks'; "$LOCK" install --git >/dev/null; act sh -c 'echo "exit 0" > "my\hooks/pre-commit"'
+  check "names: a hooks folder may have a backslash in its name" 'hook_ok && [ -f "my\hooks/pre-commit" ] && [ -n "$out" ]'
+  fresh; mkdir a; mv app.ts a/app.ts; save
+  check "names: a diff for a file in a folder named a is matched" '[ -n "$(diff_tool PreToolUse "--- a/a/app.ts\\n+++ b/a/app.ts\\n@@ -3 +3 @@\\n-say A;\\n+say B;\\n")" ]'
+  fresh; echo x > other.ts; save; moving="diff --git a/other.ts b/other.ts\\n--- a/other.ts\\n+++ b/other.ts\\n@@ -1 +1 @@\\n-x\\n+y\\n"
+  before="$(diff_tool PreToolUse "$moving")"; region B; after="$(diff_tool PostToolUse "$moving")"
+  check "names: what a diff did is checked afterwards too" '[ -z "$before" ] && [ -n "$after" ] && grep -q "say A;" app.ts'
+  forge_odd() { region B; approve_tag A B; for record in .locks/approvals/*; do mv "$record" "$(printf '.locks/approvals/x\377.json')"; done; }
+  if (cd "$ONCE" && : > "$(printf 'x\377')") 2>/dev/null; then
+    fresh; act forge_odd
+    check "names: an approval under a name that is no text does not count" 'grep -q "say A;" app.ts && [ -z "$(ls .locks/approvals)" ]'
+  fi
+else
+  pass=$((pass+27)); echo "ok   names: names that Windows does not allow (skipped on this OS)"
+fi
 swap() { region B; git add app.ts; git replace "$(git rev-parse HEAD:app.ts)" "$(git rev-parse :app.ts)"; }
 fresh; swap
 check "read: a replaced object does not change the base" 'refused --staged'

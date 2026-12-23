@@ -3,7 +3,7 @@
 //! point the commit hook somewhere else. An agent may edit these files, but it may not
 //! use them to turn hooks off.
 
-use crate::paths::{eq, under};
+use crate::paths::{eq, slash, under};
 use crate::repo::{feed, git_text};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -91,7 +91,7 @@ fn normal(path: &Path) -> String {
         Some(dir.join(path.file_name()?))
     });
     let path = resolved.as_deref().unwrap_or(path);
-    let text = path.to_string_lossy().replace('\\', "/");
+    let text = slash(&path.to_string_lossy());
     let text = text.strip_prefix("//?/").unwrap_or(&text).to_string();
     if cfg!(windows) {
         text.to_ascii_lowercase()
@@ -338,13 +338,17 @@ pub fn hooks_paths(root: &Path) -> HooksPaths {
     let mut global = None;
     if let Ok(output) = git_text(
         root,
-        &["config", "--show-scope", "--get-all", "core.hooksPath"],
+        &[
+            "config",
+            "--show-scope",
+            "--null",
+            "--get-all",
+            "core.hooksPath",
+        ],
     ) {
-        for line in output.lines() {
-            let Some((scope, value)) = line.split_once(char::is_whitespace) else {
-                continue;
-            };
-            let value = value.trim();
+        let fields: Vec<&str> = output.split('\0').collect();
+        for pair in fields.chunks_exact(2) {
+            let (scope, value) = (pair[0], pair[1]);
             if value.is_empty() {
                 continue;
             }

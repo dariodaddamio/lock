@@ -26,6 +26,7 @@ use crate::install::{
     commit_script, git_hooks_dir, husky_scripts, keep_git_hook, keeps_check, runs_check,
     up_to_check,
 };
+use crate::paths::slash;
 use crate::pending;
 use crate::regions::{
     Guarded, decode, hash, keep_guarded, regions, splice, supports_markers, text_left,
@@ -33,8 +34,8 @@ use crate::regions::{
 use crate::repo::{
     APPROVALS, Approval, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals,
     committed_approvals, disk_approvals, disk_locks, epoch_seconds, git, git_dir, git_text,
-    inventory, leads, lock_state, parse_approval, parse_file_locks, read_disk, unsupported_among,
-    used_approvals, violations_between, violations_to_repair,
+    inventory, leads, lock_state, odd_name, parse_approval, parse_file_locks, read_disk,
+    unsupported_among, used_approvals, violations_between, violations_to_repair,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -161,7 +162,11 @@ fn walk(root: &Path, dir: &str, found: &mut Vec<String>) -> Result<(), String> {
     };
     for entry in entries {
         let entry = entry.map_err(|error| format!("could not read {dir}: {error}"))?;
-        let path = format!("{dir}/{}", entry.file_name().to_string_lossy());
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .ok_or_else(|| odd_name(&name.to_string_lossy()))?;
+        let path = format!("{dir}/{name}");
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             walk(root, &path, found)?;
         } else {
@@ -174,14 +179,14 @@ fn walk(root: &Path, dir: &str, found: &mut Vec<String>) -> Result<(), String> {
 fn pre_commit_script(root: &Path) -> (String, bool) {
     let hooks = git_text(root, &["rev-parse", "--git-path", "hooks"])
         .unwrap_or_else(|_| ".git/hooks".into());
-    let hooks = PathBuf::from(hooks.trim().replace('\\', "/"));
+    let hooks = PathBuf::from(slash(&hooks));
     let husky = husky_scripts(&root.join(&hooks)).is_some();
     let script = if husky {
         hooks.with_file_name("pre-commit")
     } else {
         hooks.join("pre-commit")
     };
-    (script.to_string_lossy().replace('\\', "/"), husky)
+    (slash(&script.to_string_lossy()), husky)
 }
 
 /// The git configuration of this repository and of this worktree.
@@ -1434,13 +1439,36 @@ fn real_places(root: &Path, snapshot: Option<&Snapshot>) -> Result<Vec<String>, 
             clear(file)?;
         }
     }
+    remove_odd_names(root, ".locks", &mut changed)?;
     changed.dedup();
     Ok(changed)
 }
 
+fn remove_odd_names(root: &Path, dir: &str, removed: &mut Vec<String>) -> Result<(), String> {
+    for entry in fs::read_dir(root.join(dir)).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if let Some(name) = name.to_str() {
+            if is_folder {
+                remove_odd_names(root, &format!("{dir}/{name}"), removed)?;
+            }
+            continue;
+        }
+        let path = entry.path();
+        let done = if is_folder {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        done.map_err(|error| format!("could not remove {}: {error}", path.display()))?;
+        removed.push(format!("{dir}/{}", name.to_string_lossy()));
+    }
+    Ok(())
+}
+
 fn shown(root: &Path, path: &Path) -> String {
     let path = path.strip_prefix(root).unwrap_or(path);
-    path.to_string_lossy().replace('\\', "/")
+    slash(&path.to_string_lossy())
 }
 
 fn count(bytes: Option<&[u8]>, needle: &str) -> usize {
@@ -2215,7 +2243,7 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
             .strip_prefix(&base)
             .ok()
             .filter(|_| !git.as_ref().is_some_and(|git| path.starts_with(git)))
-            .map(|rel| rel.to_string_lossy().replace('\\', "/"));
+            .map(|rel| slash(&rel.to_string_lossy()));
         if let Some(rel) = tracked
             && as_committed(root, &rel, old_head, now.as_deref())?
         {
