@@ -31,6 +31,11 @@ jobs:
           rustup target add ${{ matrix.target }}
           if [[ "${{ matrix.target }}" == *musl ]]; then sudo apt-get update && sudo apt-get install -y musl-tools; fi
       - run: cargo build --release --locked --target ${{ matrix.target }}
+      # The release job needs every build, so a flagged program is never published.
+      - name: Scan with Microsoft Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scan-windows-exe.ps1 target/${{ matrix.target }}/release/lock.exe
       - name: Package
         shell: bash
         run: |
