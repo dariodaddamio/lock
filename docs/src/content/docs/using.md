@@ -5,13 +5,6 @@ title: Using lock
 This page covers what you do after `lock install`: lock text, change it, and approve a
 change that an agent asks for.
 
-:::note[Which version this describes]
-This page follows the `main` branch. The installer downloads version 0.3.6, where the
-steps are the same and the messages look different: `lock approve` shows a shorter header
-above each diff and no list at the start, and a refused commit prints one line that starts
-with `LOCKED` for each lock.
-:::
-
 | You want to | You do this | What `lock` does |
 | --- | --- | --- |
 | Lock some text | Ask your agent, for example "Lock the pricing tagline." | Lets the agent add the markers. A new lock needs no approval, because it only adds protection. |
@@ -165,7 +158,7 @@ An approval moves with its change through a rebase, a merge, a squash merge, or 
 cherry-pick, and it counts once on each branch that it reaches. When two people approve
 the same change on two branches, both branches can be merged.
 
-Update `lock` for everybody, CI included, before you commit the first approval from a new
-version. Version 0.3.6 and older cannot read the new files. They refuse the edit or the
-commit, and they name a file that ends in `update-lock-to-read.json`. Approvals from older
-versions stay valid.
+Update `lock` for everybody, CI included, before you commit the first approval from
+version 0.4.0 or later. Version 0.3.6 and older cannot read the new files. They refuse
+the edit or the commit, and they name a file that ends in `update-lock-to-read.json`.
+Approvals from older versions stay valid.
