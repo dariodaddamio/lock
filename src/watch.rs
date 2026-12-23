@@ -1219,8 +1219,6 @@ fn move_aside(path: &Path) -> std::io::Result<()> {
     fs::rename(path, path.with_file_name(name))
 }
 
-/// Removes what is at a path that had nothing before the call. A new link goes away itself,
-/// and what it leads to stays.
 fn remove(root: &Path, full: &Path) -> std::io::Result<()> {
     without_new_links(root, full)?;
     match fs::symlink_metadata(full) {
@@ -1233,7 +1231,6 @@ fn remove(root: &Path, full: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Leaves a path as it was before the call: with these bytes, or without a file.
 fn set(root: &Path, full: &Path, bytes: Option<&[u8]>) -> std::io::Result<()> {
     match bytes {
         Some(bytes) => overwrite(root, full, bytes),
@@ -1245,22 +1242,17 @@ fn put(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
     set(root, &root.join(path), bytes).map_err(|error| format!("could not restore {path}: {error}"))
 }
 
-/// What was at the paths that lock may write to before the call.
 struct Places {
-    /// Each link, with its target and the place that the target led to.
     links: HashMap<PathBuf, (PathBuf, Option<PathBuf>)>,
-    /// Each file that has more than one name, with its identity.
     shared: HashMap<PathBuf, String>,
 }
 
-/// `None` when no trusted copy says it. Set once per snapshot, for `without_new_links`.
 static PLACES: Mutex<Option<Places>> = Mutex::new(None);
 
 fn known_places() -> std::sync::MutexGuard<'static, Option<Places>> {
     PLACES.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// The device and number of a file that has more than one name.
 #[cfg(unix)]
 fn shared_id(path: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
@@ -1273,8 +1265,6 @@ fn shared_id(_path: &Path) -> Option<String> {
     None
 }
 
-/// Whether a call put another name of some other file at this path. Writing there would
-/// change that file.
 fn is_foreign(path: &Path) -> bool {
     shared_id(path).is_some_and(|id| {
         let places = known_places();
@@ -1282,7 +1272,6 @@ fn is_foreign(path: &Path) -> bool {
     })
 }
 
-/// The place that a link leads to, also when nothing is there yet.
 fn leads_to(link: &Path, target: &Path) -> Option<PathBuf> {
     canonical_existing(&link.parent()?.join(target))
 }
@@ -1325,9 +1314,6 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Takes away the links that a call put on the way to a path, and puts back those that it
-/// changed. lock writes and deletes there, and must not do that in the folder or the file
-/// that such a link leads to. Returns whether there was one.
 fn without_new_links(root: &Path, path: &Path) -> std::io::Result<bool> {
     let places = known_places();
     let git = git_dir(root);
@@ -1376,13 +1362,9 @@ fn without_new_links(root: &Path, path: &Path) -> std::io::Result<bool> {
     Ok(changed)
 }
 
-/// Makes sure that lock restores only real places: the folders that it reads and cleans up
-/// as a whole, its own state, and the settings that keep it running. Runs before lock looks
-/// into any of them. Returns the paths that had a new link.
 fn real_places(root: &Path, snapshot: Option<&Snapshot>) -> Result<Vec<String>, String> {
     let field = |name: &str| snapshot.and_then(|snapshot| snapshot.manifest.get(name));
     let text = |value: &Value| value.as_str().map(PathBuf::from);
-    // A snapshot of an older lock does not say it.
     *known_places() = field("links")
         .and_then(Value::as_object)
         .map(|links| Places {
@@ -1422,8 +1404,6 @@ fn real_places(root: &Path, snapshot: Option<&Snapshot>) -> Result<Vec<String>, 
             );
         }
         None => {
-            // A link in the commit hook may be the person's own. Following it out of the
-            // repository would change a file that is not part of it.
             let home = canonical_existing(root);
             let hook = git_hooks_dir(root).map(|dir| commit_script(&dir))?;
             if hook.is_symlink()
@@ -1447,7 +1427,6 @@ fn real_places(root: &Path, snapshot: Option<&Snapshot>) -> Result<Vec<String>, 
     for path in paths {
         clear(&path)?;
     }
-    // lock makes no links in its own folders.
     for dir in &own {
         let mut files = Vec::new();
         collect(dir, None, &mut files);
@@ -1641,8 +1620,6 @@ impl HeadMove<'_> {
             .collect())
     }
 
-    /// Whether every approval that these commits bring is known, also when a later one of
-    /// them deleted it.
     fn knows_all(&mut self, branch: &Branch) -> Result<bool, String> {
         for record in branch.brought() {
             match record {
@@ -1662,8 +1639,6 @@ impl HeadMove<'_> {
         {
             return Ok(false);
         }
-        // Commits that a fetch brought are not the work of this call. Only what they add up
-        // to counts, which was compared above.
         let (fetched, _) = fetched(root)?;
         let mut branch = Branch::read(root, Some(&base), new, &fetched)?;
         Ok(self.knows_all(&branch)?

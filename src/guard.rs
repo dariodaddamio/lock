@@ -295,10 +295,6 @@ fn hook_settings(text: Option<&str>) -> Option<Vec<String>> {
     )
 }
 
-/// The lines of a Codex `config.toml` that decide whether hooks run, without comments, in
-/// order: every line that mentions a hook or sits in a table whose name does. A line that
-/// opens or closes a text of several lines counts too, because a setting inside such a text
-/// is none, and so does a key with an escape, because it can spell any name.
 fn enforcement_lines(text: Option<&str>) -> Vec<String> {
     let mut found = Vec::new();
     let mut section = String::new();

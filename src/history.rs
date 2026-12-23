@@ -20,10 +20,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-/// One file that differs between a parent and its commit, by the objects that hold it.
 struct Changed {
     path: String,
-    /// The name is not valid UTF-8, so `path` only shows it.
     odd: bool,
     old: Option<String>,
     new: Option<String>,
@@ -37,10 +35,8 @@ struct Commit {
 
 type Key = (String, String);
 type Regions = Result<Vec<Region>, String>;
-/// The whole-file locks in each commit, or why its list cannot be read.
 type Lists = HashMap<String, Result<Vec<String>, String>>;
 
-/// A lock that differs between a commit and one of its parents.
 struct Moved {
     from: Option<String>,
     to: Option<String>,
@@ -52,14 +48,10 @@ struct Moved {
 pub struct Branch<'a> {
     root: &'a Path,
     commits: Vec<Commit>,
-    /// What each pair of trees differs in.
     changes: HashMap<(String, String), Vec<Changed>>,
     trees: HashMap<String, String>,
-    /// The approvals that each commit brings, `None` for one that lock cannot read.
     records: Vec<Vec<Option<Approval>>>,
-    /// The content of every blob that may hold a lock.
     contents: HashMap<String, Vec<u8>>,
-    /// The regions of a blob, by the blob and the path that decides on the syntax.
     regions: RefCell<HashMap<(String, String), Regions>>,
 }
 
@@ -198,7 +190,6 @@ impl<'a> Branch<'a> {
         Ok(())
     }
 
-    /// What differs between a parent and its commit.
     fn between(&self, parent: &str, commit: &Commit) -> &[Changed] {
         self.trees
             .get(parent)
@@ -217,7 +208,6 @@ impl<'a> Branch<'a> {
                     .collect::<BTreeSet<_>>()
             });
             brought.push(match parents.next() {
-                // A merge brings only what none of its parents has.
                 Some(first) => parents
                     .fold(first, |left, more| &left & &more)
                     .into_iter()
@@ -254,7 +244,6 @@ impl<'a> Branch<'a> {
         self.records.iter().flatten()
     }
 
-    /// The whole-file locks in each commit and in its parents.
     fn lists(&mut self) -> Result<Lists, String> {
         let list = [FILE_LOCKS.to_string()];
         let mut at: HashMap<&str, Option<String>> = HashMap::new();
@@ -304,7 +293,6 @@ impl<'a> Branch<'a> {
             .collect())
     }
 
-    /// Reads the blobs of the changed files that may hold a lock, and keeps those that do.
     fn read_contents(&mut self, whole: &BTreeSet<&String>) -> Result<(), String> {
         let mut wanted: BTreeMap<&str, (&str, bool, bool)> = BTreeMap::new();
         for file in self.changes.values().flatten() {
@@ -340,7 +328,6 @@ impl<'a> Branch<'a> {
         let Some((blob, bytes)) = blob.and_then(|blob| self.contents.get_key_value(blob)) else {
             return Ok(Vec::new());
         };
-        // Binary files hold no text markers.
         if bytes.contains(&0) {
             return Ok(Vec::new());
         }
@@ -353,7 +340,6 @@ impl<'a> Branch<'a> {
         found
     }
 
-    /// The locks that differ between one parent and its commit.
     fn moved(
         &self,
         commit: &Commit,
@@ -371,7 +357,6 @@ impl<'a> Branch<'a> {
         let files = self.between(parent, commit);
         let old_list = match &lists[parent] {
             Ok(list) => list.as_slice(),
-            // The commit that broke the list is refused itself.
             Err(_) if mine(parent) => &[],
             Err(error) => return Err(broken(FILE_LOCKS, parent, error)),
         };
@@ -434,8 +419,6 @@ impl<'a> Branch<'a> {
         Ok(found)
     }
 
-    /// The locks that a commit changed itself. A merge did not change a lock when it took
-    /// the version of the parent that changed it since the two split.
     fn own(&self, commit: &Commit, lists: &Lists) -> Result<Vec<(Key, Vec<Moved>)>, String> {
         let mut parents = Vec::new();
         for parent in &commit.parents {
@@ -475,14 +458,12 @@ impl<'a> Branch<'a> {
                         Some(split) => self.state(&split, path, id)?,
                         None => None,
                     };
-                    // The other side has a new text, or both sides do.
                     brought |= before.is_some() && before != to;
                 }
                 if !brought {
                     changed.push(moved);
                 }
             }
-            // A text that neither side had needs one approval, from either of them.
             if taken.is_empty() && !changed.is_empty() {
                 own.push((key, changed));
             } else {
@@ -575,8 +556,6 @@ impl<'a> Branch<'a> {
         Ok(found)
     }
 
-    /// Takes one approval for each change, and returns the changes that are left. The
-    /// approvals that a commit brings are for its own changes first.
     fn match_records(
         &self,
         open: Vec<(usize, Key, Vec<Moved>)>,
@@ -591,7 +570,6 @@ impl<'a> Branch<'a> {
             numbers.entry(&record.key).or_insert(next);
         }
         let words = numbers.len().div_ceil(64);
-        // The approvals that a commit or one before it on the branch brought, as bits.
         let mut seen: Vec<Vec<u64>> = Vec::with_capacity(self.commits.len());
         let mut fresh: Vec<Vec<&Approval>> = Vec::with_capacity(self.commits.len());
         for (at, commit) in self.commits.iter().enumerate() {
@@ -638,7 +616,6 @@ impl<'a> Branch<'a> {
     }
 }
 
-/// The keys of the approvals that cover one change, given as the ways to see it.
 fn cover<'a>(records: &[&'a Approval], (path, id): &Key, moved: &[Moved]) -> Option<Vec<&'a str>> {
     moved.iter().find_map(|moved| {
         let (from, to) = (moved.from.as_deref(), moved.to.as_deref());

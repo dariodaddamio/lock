@@ -45,7 +45,6 @@ struct Candidate {
     lines: Option<(usize, usize)>,
     note: String,
     place: &'static str,
-    /// The commit that made the change, when it is known.
     commit: Option<String>,
 }
 
