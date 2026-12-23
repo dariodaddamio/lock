@@ -275,10 +275,36 @@ fn text<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
         .find_map(|key| value.get(*key).and_then(Value::as_str))
 }
 
+fn command_value(value: &Value) -> Option<&Value> {
+    value.get("command").or_else(|| value.get("cmd"))
+}
+
+fn refused_command(
+    command: &str,
+    value: Option<&Value>,
+    script: Option<&Script>,
+) -> Option<String> {
+    if let Some(script) = script {
+        let literals = string_literals(&script.source);
+        let texts: Vec<&str> = literals
+            .iter()
+            .map(String::as_str)
+            .filter(|text| embedded_patch(text).is_none())
+            .collect();
+        return shell::denial_of_texts(&texts);
+    }
+    match value {
+        Some(Value::Array(parts)) => {
+            let parts: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
+            shell::denial_of_list(&parts)
+        }
+        _ => shell::denial(command),
+    }
+}
+
 /// A shell command as text. Codex sends some commands as an argument list.
 fn command_text(value: &Value) -> Option<String> {
-    let command = value.get("command").or_else(|| value.get("cmd"))?;
-    match command {
+    match command_value(value)? {
         Value::String(text) => Some(text.clone()),
         Value::Array(parts) => Some(
             parts
@@ -329,7 +355,7 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
             .into_iter()
             .collect(),
     };
-    let command = shell_command.or_else(|| script.map(|script| script.source));
+    let command = shell_command.or_else(|| script.as_ref().map(|script| script.source.clone()));
     let mut roots = enclosing_roots(&launch_cwd);
     roots.extend(enclosing_roots(&cwd));
     let keys = [
@@ -531,7 +557,8 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
             }
             return Ok(Outcome::Allow);
         };
-        if let Some(reason) = shell::denial(&command) {
+        let value = command_value(input).or_else(|| command_value(payload));
+        if let Some(reason) = refused_command(&command, value, script.as_ref()) {
             return Ok(Outcome::Deny(reason));
         }
         let mut refusals = Vec::new();
