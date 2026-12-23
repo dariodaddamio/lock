@@ -1292,7 +1292,30 @@ if [ -z "$windows" ]; then
   fresh; husky; "$LOCK" install --git >/dev/null; act chmod -x .husky/_/pre-commit
   check "links: so does the one of Husky" 'hook_ok && [ -n "$out" ]'
   unset XDG_CONFIG_HOME
-else pass=$((pass+10)); echo "ok   links: links and modes (skipped on this OS)"; fi
+  outer() { fresh; "$LOCK" install --git >/dev/null; OUTER="$ONCE/outer$ONCE_N"; mkdir -p "$OUTER"; echo mine > "$OUTER/notes"; for name in settings.local.json hooks.json config.worktree; do echo mine > "$OUTER/$name"; done; }
+  untouched() { [ "$(ls "$OUTER" | tr '\n' ' ')" = "config.worktree hooks.json notes settings.local.json " ] && [ "$(cat "$OUTER"/* | sort | uniq -c | tr -d ' ')" = 4mine ]; }
+  for folder in .claude .cursor .codex; do
+    outer; act ln -s "$OUTER" $folder
+    check "links: a new link in place of the missing folder $folder is removed, and nothing behind it" 'untouched && [ ! -L '"$folder"' ]'
+  done
+  outer; act ln -s "$OUTER/missing" .claude/settings.local.json; mkdir -p .claude; act ln -s "$OUTER/missing" .claude/settings.local.json
+  check "links: so is a link that leads to nothing" '[ ! -L .claude/settings.local.json ] && untouched'
+  outer; act ln -s "$OUTER" .claude/settings.local.json; mkdir -p .claude; act ln -s "$OUTER" .claude/settings.local.json
+  check "links: a link to a folder in place of a missing file is removed, not the folder" 'untouched && [ ! -L .claude/settings.local.json ]'
+  outer; rm -rf "$CODEX_HOME"; act ln -s "$OUTER" "$CODEX_HOME"
+  check "links: the same for the folder with the settings of the user" 'untouched && [ ! -L "$CODEX_HOME" ]'
+  rm -rf "$CODEX_HOME"
+  outer; act ln -s "$OUTER" .git/lock/pending
+  check "links: a new link in the state of lock is removed" 'untouched && [ ! -L .git/lock/pending ]'
+  outer; mkdir "$OUTER.old"; ln -s "$OUTER.old" .claude; act sh -c "rm .claude; ln -s '$OUTER' .claude; echo {} > '$OUTER.old/settings.local.json'"
+  check "links: a link that leads somewhere else now goes back" 'untouched && [ "$(readlink .claude)" = "$OUTER.old" ]'
+  outer; act sh -c "rm app.ts; ln '$OUTER/notes' app.ts"
+  check "links: a hard link in place of a locked file changes no other file" 'untouched && grep -q "say A;" app.ts'
+  outer; act sh -c "rm .git/lock/cloned; ln -s '$OUTER/notes' .git/lock/cloned; for m in .git/lock/runs/*/manifest.json; do echo >> \"\$m\"; done"
+  check "links: nor does a link in place of the notes of lock when its copy was changed" 'untouched'
+  outer; act sh -c "rm -rf .git/lock/asked; ln -s '$OUTER' .git/lock/asked; for m in .git/lock/runs/*/manifest.json; do echo >> \"\$m\"; done"
+  check "links: nor does a link in place of the open prompts" 'untouched'
+else pass=$((pass+22)); echo "ok   links: links and modes (skipped on this OS)"; fi
 
 outside() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OUTSIDE" "$1" | CLAUDE_PROJECT_DIR="$OROOT" "$LOCK" hook claude; }
 fresh; OUTSIDE="$(cd "$ONCE" && { pwd -W 2>/dev/null || pwd; })"; outside PreToolUse >/dev/null; forge_and_commit; out="$(outside PostToolUse 2>/dev/null)"
