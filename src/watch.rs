@@ -299,12 +299,14 @@ fn collect(dir: &Path, skip: Option<&Path>, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The fingerprint of every file in a snapshot, or `None` when one cannot be read.
+/// The fingerprint of every file in a snapshot except the index, which decides nothing, or
+/// `None` when one cannot be read.
 fn seal(dir: &Path) -> Option<String> {
     let mut names: Vec<_> = fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|entry| entry.file_name())
+        .filter(|name| name != INDEX)
         .collect();
     names.sort();
     let mut digest = Sha256::new();
@@ -497,8 +499,10 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         prepared.sources.push((path, fingerprint(bytes.as_deref())));
     }
     let index = index_state(root);
-    if let Some(bytes) = read_disk(&git_dir(root).join("index"))? {
-        fs::write(dir.join(INDEX), bytes)
+    let (from, to) = (git_dir(root).join("index"), dir.join(INDEX));
+    if from.exists() {
+        fs::hard_link(&from, &to)
+            .or_else(|_| fs::copy(&from, &to).map(|_| ()))
             .map_err(|error| format!("could not copy the index: {error}"))?;
     }
     prepared.listed = listing(root, &state_dirs, &pre_commit)?;

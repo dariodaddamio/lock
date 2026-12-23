@@ -409,5 +409,23 @@ fn a_kept_settings_change_is_offered_and_a_yes_writes_it_back() {
     git(&["add", "app.ts", APPROVALS]);
     git(&["commit", "-qm", "record", "--no-verify"]);
     assert!(committed(&root, "HEAD~2").unwrap().is_empty());
+
+    for text in ["C", "B"] {
+        region(text);
+        git(&["commit", "-qam", text, "--no-verify"]);
+    }
+    let steps = committed(&root, "HEAD~2").unwrap();
+    assert_eq!(
+        steps.len(),
+        2,
+        "both steps of a change taken back are offered"
+    );
+    let out_of = git(&["rev-parse", "HEAD~1"]);
+    assert!(steps[0].asked_by().contains(&out_of[..10]));
+    let mut out = Vec::new();
+    review(&steps, &mut Cursor::new("a\ny\n"), &mut out, &real).unwrap();
+    git(&["add", APPROVALS]);
+    git(&["commit", "-qm", "records", "--no-verify"]);
+    assert!(committed(&root, "HEAD~3").unwrap().is_empty());
     let _ = std::fs::remove_dir_all(root);
 }
