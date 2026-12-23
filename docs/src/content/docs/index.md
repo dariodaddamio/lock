@@ -150,7 +150,7 @@ check or CI catches the change.
 | Platforms | macOS (Apple silicon and Intel), Linux (x64 and ARM64), and Windows (x64 and ARM64) |
 | File types | Most code, style, markup, and config files, as [listed in Lock markers](/lock/markers/). Any other file can be locked as a whole. |
 | Requirements | git. There is no server, account, or background process. |
-| Size | One binary of 0.95 to 1.3 MB, downloaded as 460 to 600 KB (version 0.3.6) |
+| Size | One binary of 1.5 to 2.2 MB, downloaded as about 0.7 to 1 MB (version 0.4.0) |
 | Speed | In [one CI benchmark](https://github.com/dariodaddamio/lock/actions/runs/50140426053), 1 to 9 ms before an edit. Before a shell command, 27 to 204 ms in a repository with 10 files, and 0.5 to 3.4 seconds in one with 10,000 files and 300 locks. See [Speed and size](/lock/how-it-works/#speed-and-size). |
 
 ## Next
