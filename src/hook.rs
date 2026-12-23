@@ -1284,7 +1284,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
     // An agent's settings can sit inside the repository too, such as in a repository
     // of dotfiles, so the full path decides.
     let settings = guard::external_kind(&root.join(path))
-        .or_else(|| eq(path, ".git/config").then_some(guard::Kind::Git));
+        .or_else(|| guard::is_git_config(path).then_some(guard::Kind::Git));
     if let Some(kind) = settings {
         let unknown = matches!(change.after, After::Unknown(_));
         if unknown || guard::weakens(kind, before, after) {
