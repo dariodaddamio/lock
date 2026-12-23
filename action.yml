@@ -10,7 +10,7 @@ inputs:
     required: false
     default: ""
   base:
-    description: Ref to compare against. Defaults to the pull request base, or the previous commit on a push.
+    description: Ref to compare against. Defaults to the pull request base, the previous commit on a push, or the default branch for a new branch.
     required: false
     default: ""
 
@@ -69,6 +69,7 @@ runs:
         EVENT: ${{ github.event_name }}
         PR_BASE: ${{ github.base_ref }}
         BEFORE: ${{ github.event.before }}
+        DEFAULT: ${{ github.event.repository.default_branch }}
       run: |
         set -euo pipefail
         if [ -z "$BASE" ]; then
@@ -76,6 +77,8 @@ runs:
             BASE="origin/$PR_BASE"
           elif [ -n "${BEFORE:-}" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
             BASE="$BEFORE"
+          elif main="$(git rev-parse -q --verify "origin/$DEFAULT^{commit}")" && [ "$main" != "$(git rev-parse HEAD)" ]; then
+            BASE="origin/$DEFAULT"
           else
             BASE="HEAD~1"
           fi

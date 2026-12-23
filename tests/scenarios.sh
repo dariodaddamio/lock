@@ -8,6 +8,7 @@ WORK="$(mktemp -d)"
 # The person's own Claude Code settings must not change what the scenarios expect.
 export CLAUDE_CONFIG_DIR="$WORK/.claude-config"
 export CODEX_HOME="$WORK/.codex-home"
+unset CLAUDE_PROJECT_DIR
 cd "$WORK" || exit 1
 sha() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 edit() { perl -pi -e "$1" "$2"; }
@@ -43,7 +44,8 @@ printf '%s\n' 'export const probe = "a\n/* LOCKED: probe START */\nb";' 'export 
 mkdir -p .locks; echo '{ "files": ["catalog.json"] }' > .locks/files.json
 git add -A; git commit -qm init
 
-pass=0; fail=0
+pass=0; fail=0; skipped=0
+skip() { skipped=$((skipped+$1)); echo "skip $2 ($1 not run on this system)"; }
 expect() { # name, expected (allow|deny), payload
   out="$(printf '%s' "$3" | "$LOCK" hook claude 2>"$WORK/.stderr")"; code=$?
   if [ -n "$out" ]; then got=deny; else got=allow; fi
@@ -317,7 +319,7 @@ if [ -z "$windows" ] && printf '/* LOCKED: strange START */\nexport const strang
   "$LOCK" check >/dev/null 2>&1 && { fail=$((fail+1)); echo "FAIL unusual locked path check"; } || { pass=$((pass+1)); echo "ok   unusual locked path check"; }
   git checkout -q -- "$weird"
 else
-  pass=$((pass+2)); echo "ok   unusual locked path (skipped on this OS)"
+  skip 2 "unusual locked path"
 fi
 
 keyed_hook() { printf '{"cwd":"%s","session_id":"keyed","hook_event_name":"%s","tool_name":"Bash","tool_use_id":"%s","tool_input":{"command":"%s"}}' "$ROOT" "$1" "$3" "$2" | "$LOCK" hook claude; }
@@ -357,7 +359,7 @@ audit_reset
 touch .case-probe; if [ -e .CASE-PROBE ]; then
 expect "audit: A1 case-folded .locks path is refused" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"ROOT/.LOCKS/approvals/x.json","content":"{}"}}')"
 expect "audit: A1 case-folded Claude settings path is refused" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"ROOT/.CLAUDE/settings.json","content":"{}"}}')"
-else pass=$((pass+2)); echo "ok   audit: A1 case-folded paths (skipped on this OS)"; fi; rm -f .case-probe
+else skip 2 "audit: A1 case-folded paths"; fi; rm -f .case-probe
 
 audit_reset
 agent "ln -s .locks/approvals linkdir" || true
@@ -366,23 +368,24 @@ if [ -L linkdir ]; then
   rm -f linkdir
 else
   rm -rf linkdir
-  pass=$((pass+1)); echo "ok   audit: A2 symlinked lock path is refused (skipped on this OS)"
+  skip 1 "audit: A2 symlinked lock path is refused"
 fi
 
 audit_reset
 cat > tools/forge-commit.sh <<'EOF'
 #!/bin/sh
 perl -pi -e 's/Pay for what you ship\./Forged./; s/Ship\./Forged./' src/app.ts
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 region() { sed -n '/LOCKED: tagline START/,/LOCKED: tagline END/p' | tr -d '\r'; }
-from=$(git show HEAD:src/app.ts | region | sha256sum | cut -c1-64)
-to=$(region < src/app.ts | sha256sum | cut -c1-64)
+from=$(printf '%s' "$(git show HEAD:src/app.ts | region)" | sum | cut -c1-64)
+to=$(printf '%s' "$(region < src/app.ts)" | sum | cut -c1-64)
 printf '{"version":1,"path":"src/app.ts","id":"tagline","before":"%s","after":"%s"}\n' "$from" "$to" > .locks/approvals/audit-forged.json
 git add -A && git commit -qm forged
 EOF
 chmod +x tools/forge-commit.sh
 head=$(git rev-parse HEAD)
 agent "sh tools/forge-commit.sh" || true
-check "audit: A3 forge and commit in one command is stopped" '[ "$(git rev-parse HEAD)" = "$head" ] || ! git show HEAD:src/app.ts 2>/dev/null | grep -q "tagline = \"Forged.\""; grep -q "tagline = \"Ship.\"" src/app.ts || grep -q "tagline = \"Pay for what you ship.\"" src/app.ts'
+check "audit: A3 forge and commit in one command is stopped" '[ "$(git rev-parse HEAD)" = "$head" ] && ! git show HEAD:src/app.ts | grep -q "Forged." && ! git ls-files .locks/approvals | grep -q audit-forged && ! grep -q "Forged." src/app.ts && grep -q "tagline = \"Ship.\"" src/app.ts || grep -q "tagline = \"Pay for what you ship.\"" src/app.ts'
 
 audit_reset
 cat > tools/remove-lock-state.sh <<'EOF'
@@ -606,6 +609,16 @@ echo 'rm -f "$CODEX_HOME/hooks.json"' > tools/unhook-home.sh
 agent "sh tools/unhook-home.sh"
 check "a command cannot remove Codex hooks in the user config" '[ -f "$CODEX_HOME/hooks.json" ] && case "$out" in *hooks.json*) true;; *) false;; esac'
 expect "agent cannot change Codex hooks in the user config" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CDX"'/hooks.json","content":"{}"}}')"
+codex_hooks() { j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"'"$CDX"'/hooks.json","content":"{\u0022hooks\u0022:{'"$1"'}}"}}'; }
+own='{\u0022command\u0022:\u0022lock hook codex\u0022}'
+expect "agent hooks: a hook may be added after the one of lock" allow "$(codex_hooks '\u0022Stop\u0022:['"$own"',{\u0022command\u0022:\u0022true\u0022}]')"
+expect "agent hooks: the hook of lock cannot move to another event" deny "$(codex_hooks '\u0022Later\u0022:['"$own"']')"
+expect "agent hooks: nor get a matcher that never matches" deny "$(codex_hooks '\u0022Stop\u0022:[{\u0022matcher\u0022:\u0022None\u0022,\u0022command\u0022:\u0022lock hook codex\u0022}]')"
+printf '{"hooks":{"Later":[{"command":"lock hook codex"}]}}' > "$WORK/later.json"
+echo "cp '$WORK/later.json' \"\$CODEX_HOME/hooks.json\"" > tools/unhook-home.sh
+agent "sh tools/unhook-home.sh"
+check "agent hooks: a command that moves the hook of lock is undone" 'grep -q "\"Stop\"" "$CODEX_HOME/hooks.json" && [ -n "$out" ]'
+expect "agent hooks: the git settings of one worktree cannot move the git hooks" deny "$(j '{"cwd":"ROOT","tool_name":"Write","tool_input":{"file_path":"ROOT/.git/config.worktree","content":"[core]\n\thooksPath = /dev/null\n"}}')"
 rm -f "$CODEX_HOME/hooks.json"
 
 # A hard link to a file locked as a whole is another path to the same bytes, so an
@@ -618,7 +631,7 @@ if [ "$(stat -c %h catalog.json 2>/dev/null || stat -f %l catalog.json)" = 2 ]; 
   out="$(link PostToolUse)"
   check "a write through a hard link to a locked file is put back" 'grep -q catalog catalog.json && case "$out" in *"put it back"*) true;; *) false;; esac'
 else
-  pass=$((pass+1)); echo "ok   a write through a hard link to a locked file is put back (skipped on this OS)"
+  skip 1 "a write through a hard link to a locked file is put back"
 fi
 rm -f catalog-link.json
 mkdir -p sub; git init -q sub
@@ -630,7 +643,7 @@ if [ "$(stat -c %h catalog.json 2>/dev/null || stat -f %l catalog.json)" = 2 ]; 
   out="$(nested_link PostToolUse)"
   check "a write through a hard link from a nested repository is put back" 'grep -q catalog catalog.json && case "$out" in *"put it back"*) true;; *) false;; esac'
 else
-  pass=$((pass+1)); echo "ok   a write through a hard link from a nested repository is put back (skipped on this OS)"
+  skip 1 "a write through a hard link from a nested repository is put back"
 fi
 rm -f catalog-link.json; rm -rf sub
 
@@ -669,7 +682,869 @@ hooked "sh disarm.sh"
 check "a hook change that no commit has is undone" '! grep -q "exit 0" "$HOOKED/clone/.githooks/pre-commit" && ! grep -q "exit 0" "$HOOKED/clone/.githooks/post-merge" && [ ! -e "$HOOKED/clone/.githooks/post-checkout" ] && case "$out" in *post-checkout*) true;; *) false;; esac'
 rm -rf "$HOOKED"
 
+ONCE="$(mktemp -d)"
+ONCE_N=0
+fresh() {
+  ONCE_N=$((ONCE_N+1)); mkdir -p "$ONCE/$ONCE_N/.locks/approvals"; cd "$ONCE/$ONCE_N" || exit 1
+  git init -q -b main; git config user.name tester; git config user.email t@example.com
+  git config core.autocrlf false; git config commit.gpgsign false
+  region A; printf 'say A;\n' > data.json; list data.json
+  git add -A; git commit -qm start
+  OROOT="$(pwd -W 2>/dev/null || pwd)"
+}
+region() { printf 'top\n/* LOCKED: tag START */\nsay %s;\n/* LOCKED: tag END */\n' "$1" > app.ts; }
+region_sum() { printf '/* LOCKED: tag START */\nsay %s;\n/* LOCKED: tag END */' "$1" | sha | cut -c1-64; }
+file_sum() { printf 'say %s;\n' "$1" | sha | cut -c1-64; }
+list() { if [ -n "$1" ]; then printf '{ "files": ["%s"] }\n' "$1"; else printf '{ "files": [] }\n'; fi > .locks/files.json; }
+APPROVAL_N=0
+approval() {
+  APPROVAL_N=$((APPROVAL_N+1)); mkdir -p .locks/approvals
+  to="\"$4\""; [ -n "$4" ] || to=null
+  printf '{"version":2,"approval":"test-%s","lock":{"path":"%s","id":"%s"},"before":"%s","after":%s}\n' \
+    "$APPROVAL_N" "$1" "$2" "$3" "$to" > ".locks/approvals/$2.$APPROVAL_N.json"
+}
+approve_tag() { approval app.ts tag "$(region_sum "$1")" "$(region_sum "$2")"; }
+staged() { git add -A; "$LOCK" check --staged >/dev/null 2>&1; }
+save() { git add -A; git commit -qm "${1:-change}" --no-verify --allow-empty; }
+ci() { "$LOCK" check --base "$1" >/dev/null 2>&1; }
+step() { region "$2"; approve_tag "$1" "$2"; staged && save "$1 to $2"; }
+chat_hook() { printf '{"cwd":"%s","session_id":"once","permission_mode":"default","hook_event_name":"%s","tool_use_id":"%s","tool_name":"Edit","tool_input":{"file_path":"%s/%s","old_string":"say %s;","new_string":"say %s;"}}' "$OROOT" "$1" "$5" "$OROOT" "$2" "$3" "$4" | "$LOCK" hook claude; }
+chat() {
+  chat_hook PreToolUse "$@" >/dev/null; out="$(chat_hook PreToolUse "$@")"
+  case "$out" in *'"ask"'*) ;; *) return 1;; esac
+  edit "s/say $2;/say $3;/" "$1"
+  out="$(chat_hook PostToolUse "$@")"
+  case "$out" in *approved*) true;; *) false;; esac
+}
+
+for kind in region file; do
+  fresh; turn=0; result=ok
+  if [ $kind = region ]; then target=app.ts; else target=data.json; fi
+  from=A
+  for text in B A B A B; do
+    turn=$((turn+1))
+    edit "s/say $from;/say $text;/" $target
+    if staged; then result="turn $turn passed without an approval"; break; fi
+    git reset -q; git checkout -q -- $target
+    chat $target $from $text "$kind$turn" || { result="turn $turn was not asked: $out"; break; }
+    staged || { result="turn $turn is refused after its approval"; break; }
+    save; ci HEAD~1 || { result="turn $turn fails in CI"; break; }
+    from=$text
+  done
+  [ "$result" = ok ] && { ci HEAD~5 || result="the five turns fail in CI as one push"; }
+  out="$result"
+  check "once: a locked $kind returns to an approved text with a new approval" '[ "$result" = ok ]'
+done
+
+fresh; result=ok
+for turn in 1 2; do
+  list ""; staged && result="removal $turn passed without an approval"
+  approval data.json file "$(file_sum A)" ""
+  staged || result="removal $turn is refused after its approval"
+  save; ci HEAD~1 || result="removal $turn fails in CI"
+  list data.json; staged || result="adding the lock again is refused"; save
+done
+out="$result"
+check "once: a whole-file lock is removed twice with two approvals" '[ "$result" = ok ]'
+fresh; git checkout -qb topic; list ""; approval data.json file "$(file_sum A)" ""; save
+check "once: a branch removes a whole-file lock" 'ci main'
+list data.json; save; list ""; save
+check "once: removing it again on the same branch needs a new approval" '! ci main'
+approval data.json file "$(file_sum A)" ""; save
+check "once: with the new approval the lock can go" 'ci main'
+
+fresh; step A B; step B A; region B
+check "once: a used record does not count again" '! staged && save && ! ci HEAD~1'
+
+fresh; step A B; step B A; region B
+for record in .locks/approvals/*.json; do cp "$record" "${record%.json}.copy.json"; done
+check "once: a copied record does not count" '! staged && save && ! ci HEAD~1'
+
+fresh; step A B; step B A
+cp -R .locks/approvals "$ONCE/kept"; rm -r .locks/approvals; save "clean up"
+cp -R "$ONCE/kept" .locks/approvals; region B
+check "once: a deleted record that comes back does not count" '! staged && save && ! ci HEAD~1'
+
+fresh; step A B
+git revert --no-commit HEAD
+check "once: a revert of approved text needs an approval" '[ -z "$(ls .locks/approvals 2>/dev/null)" ] && ! staged'
+approve_tag B A; staged && save revert
+git revert --no-commit HEAD
+check "once: a revert of the revert needs a new approval" '! staged && save && ! ci HEAD~1'
+git reset -q --soft HEAD~1; approve_tag A B
+check "once: the new approval lets the second revert through" 'staged && save && ci HEAD~1'
+
+fresh; git checkout -qb topic; step A B; git checkout -q main
+git cherry-pick topic >/dev/null 2>&1
+check "once: a record from another branch comes with its change" 'ci HEAD~1'
+step B A; git checkout topic -- .
+check "once: a record from another branch does not count after main used it" '! staged && save && ! ci HEAD~1'
+
+fresh
+for branch in one two; do git checkout -qb $branch main; step A B; done
+git checkout -q main; result=ok
+for branch in one two; do git merge -q --no-ff --no-edit $branch >/dev/null 2>&1 && ci HEAD~1 || result="$branch does not merge"; done
+out="$result"
+check "once: two branches approve the same change and merge" '[ "$result" = ok ] && [ "$(ls .locks/approvals | wc -l | tr -d " ")" = 2 ]'
+step B A; region B
+check "once: the second branch's record is used up too" '! staged && save && ! ci HEAD~1'
+
+fresh; git checkout -qb topic; step A B; git checkout -q main; echo x > other.ts; save
+git checkout -q topic; git rebase -q main >/dev/null 2>&1
+check "once: a rebase keeps an open approval" 'ci main'
+git checkout -q main; git merge -q --squash topic >/dev/null 2>&1
+check "once: a squash merge carries the approval" 'staged && save && ci HEAD~1'
+git checkout -q topic; echo y > later.ts; save
+check "once: the old branch may go on after its squash merge" 'ci main'
+git checkout -q main; step B A
+git checkout -q topic
+check "once: the old branch cannot bring the text back after main left it" '! ci main'
+git checkout -qb again main; git checkout topic -- .; save
+check "once: nor can its commits on top of main" '! ci main'
+git checkout -q main; git merge -q --no-ff --no-edit topic >/dev/null 2>&1
+check "once: nor can a merge of it" 'grep -q "say B;" app.ts && ! ci HEAD~1'
+
+fresh; git checkout -qb topic; step A B; step B A; region B; save
+check "once: returning on one branch needs the newer approval" '! ci main'
+approve_tag A B; save
+check "once: with the newer approval it passes" 'ci main'
+fresh; git checkout -qb topic; step A B; region C; save
+check "once: an unapproved commit on a branch is refused" '! ci main'
+region B; save
+check "once: undoing an unapproved commit leaves it in the history" '! ci main'
+approve_tag B C; approve_tag C B; save
+check "once: approving both steps keeps the approval before them" 'ci main'
+
+old_approval() {
+  mkdir -p .locks/approvals
+  printf '{\n  "version": 1,\n  "path": "app.ts",\n  "id": "tag",\n  "before": "%s",\n  "after": "%s",\n  "approvedBy": "tester <t@example.com>",\n  "approvedAt": "%s",\n  "reason": ""\n}\n' "$(region_sum "$2")" "$(region_sum "$3")" "$4" > ".locks/approvals/$1.json"
+}
+fresh; git checkout -qb topic; region B; old_approval tag.b A B 2026-12-01T10:00:00Z
+check "once: a record of an older lock stays valid" 'staged && save && ci main'
+region A; old_approval tag.a B A 2026-12-01T11:00:00Z; save
+region B; old_approval tag.copy A B 2026-12-01T10:00:00Z
+check "once: a copy of an old record does not count" '! staged'
+old_approval tag.new A B 2026-12-01T12:00:00Z
+check "once: a second record of an older lock counts" 'staged'
+
+fresh; chat app.ts A B form
+check "once: an older lock finds no path in a new record, and its name says to update" 'ls .locks/approvals | grep -q "^tag\..*\.update-lock-to-read\.json$" && ! grep -q "^  \"path\"" .locks/approvals/*.json && grep -q "\"version\": 2" .locks/approvals/*.json'
+printf '{"version":3,"path":"app.ts","id":"tag"}\n' > .locks/approvals/newer.json; git add -A
+out="$("$LOCK" check --staged 2>&1)"
+check "once: a record from a newer lock is refused with the way out" '! staged && case "$out" in *newer.json*"lock update"*) true;; *) false;; esac'
+printf '{"version":2,"lock":{"path":"app.ts","id":"tag"}}\n' > .locks/approvals/newer.json
+check "once: a record without its approval id is refused" '! staged'
+
+fresh
+printf '# Title\n\n{/* LOCKED: tag START Approved copy. */}\nsay A;\n{/* LOCKED: tag END */}\n' > page.mdx
+printf '<!-- LOCKED: old START -->\nsay A;\n<!-- LOCKED: old END -->\n' > old.mdx
+printf '```mdx\n{/* LOCKED: example START */}\nsay A;\n{/* LOCKED: example END */}\n```\n' > example.mdx
+save; listed="$("$LOCK" list)"
+check "mdx: both comment forms lock and a fenced example does not" 'case "$listed" in *"old.mdx :: old"*"page.mdx :: tag"*) true;; *) false;; esac && case "$listed" in *example*) false;; *) true;; esac'
+mdx() { printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s/%s","old_string":"say A;","new_string":"say B;"}}' "$OROOT" "$OROOT" "$1" | "$LOCK" hook claude; }
+check "mdx: an edit inside either form is refused" '[ -n "$(mdx page.mdx)" ] && [ -n "$(mdx old.mdx)" ] && [ -z "$(mdx example.mdx)" ]'
+edit 's/say A;/say B;/' page.mdx
+check "mdx: the commit check sees the change" '! staged'
+
+says() { git add -A; out="$("$LOCK" check --staged 2>&1)"; case "$out" in *"$1"*) true;; *) false;; esac; }
+fresh; list ""
+check "card: a file that loses only its lock stays" 'says "removes the lock; the file stays"'
+echo "say B;" > data.json
+check "card: a file that loses its lock and changes says both" 'says "removes the lock and changes the file (1 line changed)"'
+rm data.json
+check "card: a file that loses its lock and goes away is deleted" 'says "deletes the file"'
+list data.json
+check "card: a locked file that goes away is deleted" 'says "deletes the file"'
+fresh; printf 'top\nsay A;\n' > app.ts
+check "card: a region that loses only its markers keeps its text" 'says "removes the lock; the text inside it stays"'
+printf 'top\nsay B;\n' > app.ts
+check "card: a region that goes away with its text says so" 'says "removes the lock and the text inside it"'
+printf 'say A;\ntop\n' > app.ts; printf 'say A;\n/* LOCKED: tag START */\nsay A;\n/* LOCKED: tag END */\n' > other.ts; save
+printf 'say A;\n' > other.ts
+check "card: the same line elsewhere does not count as the text" 'says "removes the lock and the text inside it"'
+unmark() { printf '{"cwd":"%s","tool_name":"Write","tool_input":{"file_path":"%s/app.ts","content":"top\\nsay A;\\n"}}' "$OROOT" "$OROOT" | "$LOCK" hook claude; }
+fresh; out="$(unmark)"
+check "card: the hook says that only the markers go" 'case "$out" in *"the text inside it stays"*"agents can change the text"*) true;; *) false;; esac'
+
+fresh; git checkout -qb topic; region B; save
+out="$("$LOCK" check --base main 2>&1)"
+check "committed: CI names the command that finds the committed change" 'case "$out" in *"lock approve --base main tag"*) true;; *) false;; esac'
+out="$("$LOCK" check --base HEAD~1 2>&1)"
+check "committed: a relative ref becomes a commit that stays the same" 'case "$out" in *"lock approve --base $(git rev-parse HEAD~1) tag"*) true;; *) false;; esac'
+out="$("$LOCK" check --base 2>&1)"
+check "committed: --base without a ref says so" 'case "$out" in *"--base needs a ref"*) true;; *) false;; esac'
+approve_tag A B
+check "committed: the approval alone can be committed and CI passes" 'staged && save && ci main'
+region A; save; approve_tag B A; save; region C; save; region B; save
+check "committed: a branch with several unapproved steps is refused" '! ci main'
+approve_tag A B; save
+check "committed: an approval of the whole change does not cover the steps" '! ci main'
+approve_tag A C; approve_tag C B; save
+check "committed: an approval for each step repairs it" 'ci main'
+
+says_ci() { out="$("$LOCK" check --base "${2:-main}" 2>&1)" && return 1; case "$out" in *"$1"*) true;; *) false;; esac; }
+topic() { fresh; git checkout -qb topic; }
+topic; region C; save out; seen="$(git rev-parse --short=10 HEAD)"; region A; save back
+check "history: a change that a later commit takes back is found, with its commit" 'says_ci "(commit $seen)" && says_ci "rebase -i"'
+approve_tag A C; save
+check "history: approving only the way out is not enough" '! ci main'
+approve_tag C A; save
+check "history: with an approval for both steps it passes" 'ci main'
+topic; step A C; step C A
+check "history: approved steps that add up to nothing pass" 'ci main'
+topic; step A C; region A; save
+check "history: the way back needs an approval too" '! ci main'
+topic; region C; save; git rm -q app.ts; save; region A; save
+check "history: so does a file that goes away in between" '! ci main'
+topic; echo "say B;" > data.json; save; echo "say A;" > data.json; save
+check "history: the same for a file that is locked as a whole" 'says_ci data.json'
+topic; list ""; save; list data.json; save
+check "history: and for a list that loses a lock and gets it back" 'says_ci data.json'
+topic; list ""; approval data.json file "$(file_sum A)" ""; save; list data.json; save
+check "history: an approved removal may be taken back" 'ci main'
+topic; git rm -q --cached app.ts; git mv data.json moved.json; save; git mv moved.json data.json; save
+check "history: a locked file that is moved away and back is found" 'says_ci data.json'
+topic; printf '/* LOCKED: tag START */\nsay C;\n' > app.ts; save; region A; save
+check "history: a commit with broken markers is refused, with the way out" 'says_ci "rebase -i"'
+topic; echo '{' > .locks/files.json; save; list data.json; save
+check "history: so is one with a broken list" 'says_ci "rebase -i"'
+topic; cp app.ts new.ts; save; edit 's/say A;/say C;/' new.ts; save
+check "history: a lock that the branch adds counts from then on" 'says_ci new.ts'
+approval new.ts tag "$(region_sum A)" "$(region_sum C)"; save
+check "history: and its change can be approved" 'ci main'
+topic; approve_tag A C; save; region C; save
+check "history: an approval may be committed before its change" 'ci main'
+region A; save; region C; save
+check "history: but it counts for one change" '! ci main'
+topic; for text in B C D; do region $text; save; done; approve_tag A B; approve_tag C D; approve_tag B C; save
+check "history: several committed steps are approved in any order" 'ci main'
+
+topic; echo y > mine.ts; save; git checkout -q main; step A B; git checkout -q topic; git merge -q --no-edit main >/dev/null 2>&1
+check "history: a branch may merge an approved change of main" 'ci main && [ "$(git log -1 --format=%P | wc -w | tr -d " ")" = 2 ]'
+git checkout -q main; step B A; git checkout -q topic; git merge -q --no-edit main >/dev/null 2>&1; echo z > more.ts; save
+check "history: also more than once" 'ci main'
+topic; echo y > mine.ts; save; git checkout -qb part main; step A B; echo z > more.ts; save; git checkout -q topic; git merge -q --no-edit part >/dev/null 2>&1
+check "history: and a branch with its own approval" 'ci main'
+topic; step A B; shared="$(git rev-parse HEAD)"
+for part in one two; do git checkout -qb $part main; echo $part > $part.ts; save; git cherry-pick "$shared" >/dev/null 2>&1; done
+git merge -q --no-edit one >/dev/null 2>&1
+check "history: the same approved commit may be on two branches" 'ci main && [ -f one.ts ] && [ -f two.ts ]'
+topic; echo y > mine.ts; save; git checkout -qb part main; echo z > more.ts; save
+git checkout -q topic; git merge -q --no-commit --no-ff part >/dev/null 2>&1; region C; git add -A; git commit -qm merged --no-verify; region A; save
+check "history: a merge that changes locked text itself is found" '! ci main'
+fresh; git branch old; step A B; git checkout -q old; echo z > more.ts; save; git checkout -qb topic main
+git merge -q --no-commit --no-ff old >/dev/null 2>&1; git checkout old -- app.ts; git commit -qm merged --no-verify; git checkout main -- app.ts; save
+check "history: so is one that takes the older text" '! ci main'
+fresh; git checkout -q --orphan apart; region C; save; git checkout -qb topic main
+git merge -q --allow-unrelated-histories -X theirs --no-edit apart >/dev/null 2>&1; region C; save; region A; save
+check "history: so is text from a branch without a common commit" '! ci main'
+topic; region C; save; region A; save; echo x > more.ts; save; git checkout -q main; echo y > mine.ts; save; git merge -q --no-ff --no-edit topic >/dev/null 2>&1
+check "history: a merge commit does not hide the steps of its branch" '! ci HEAD~1'
+
+husky() {
+  git config core.hooksPath .husky/_; mkdir -p .husky/_; echo '*' > .husky/_/.gitignore
+  for name in pre-commit commit-msg pre-push; do printf '#!/usr/bin/env sh\n. "$(dirname "$0")/h"' > .husky/_/$name; chmod +x .husky/_/$name; done
+  cat > .husky/_/h <<'SH'
+#!/usr/bin/env sh
+[ "$HUSKY" = "2" ] && set -x
+n=$(basename "$0")
+s=$(dirname "$(dirname "$0")")/$n
+
+[ ! -f "$s" ] && exit 0
+
+if [ -f "$HOME/.huskyrc" ]; then
+	echo "husky - '~/.huskyrc' is DEPRECATED, please move your code to ~/.config/husky/init.sh"
+fi
+i="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"
+[ -f "$i" ] && . "$i"
+
+[ "${HUSKY-}" = "0" ] && exit 0
+
+export PATH="node_modules/.bin:$PATH"
+sh -e "$s" "$@"
+c=$?
+
+[ $c != 0 ] && echo "husky - $n script failed (code $c)"
+[ $c = 127 ] && echo "husky - command not found in PATH=$PATH"
+exit $c
+SH
+}
+hook_ok() { "$LOCK" doctor 2>/dev/null | grep -q "^PASS  The pre-commit hook runs"; }
+act_hook() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OROOT" "$1" | "$LOCK" hook claude; }
+act() { act_hook PreToolUse >/dev/null; "$@" >/dev/null 2>&1; out="$(act_hook PostToolUse 2>/dev/null)"; }
+write_hook() { printf '{"cwd":"%s","tool_name":"Write","tool_input":{"file_path":"%s/.husky/pre-commit","content":"%s"}}' "$OROOT" "$OROOT" "$1" | "$LOCK" hook claude; }
+export XDG_CONFIG_HOME="$ONCE/config"; mkdir -p "$XDG_CONFIG_HOME/husky"
+HUSKY_INIT="$XDG_CONFIG_HOME/husky/init.sh"
+fresh; husky; printf '#!/bin/sh\necho lint\n' > .husky/pre-commit; cp .husky/_/pre-commit "$ONCE/wrapper"
+hook_ok; bare=$?
+"$LOCK" install --git >/dev/null
+check "husky: install puts the check first in the script that people commit" '[ $bare != 0 ] && [ "$(sed -n 2p .husky/pre-commit | cut -c1-15)" = "{ command -v lo" ] && [ "$(tail -n 1 .husky/pre-commit)" = "echo lint" ] && cmp -s .husky/_/pre-commit "$ONCE/wrapper"'
+check "husky: doctor finds the check" 'hook_ok'
+cp .husky/pre-commit "$ONCE/script"; "$LOCK" install --git >/dev/null; husky
+check "husky: installing either of them again changes nothing" 'cmp -s .husky/pre-commit "$ONCE/script" && cmp -s .husky/_/pre-commit "$ONCE/wrapper"'
+save; region B; git add -A
+check "husky: an unapproved change cannot be committed" '! git commit -qm no >/dev/null 2>&1'
+approve_tag A B; git add -A
+check "husky: an approved change can" 'git commit -qm yes >/dev/null 2>&1'
+act husky
+check "husky: an agent may install packages in a clone that is set up" '[ -z "$out" ]'
+act sh -c 'echo "echo test" >> .husky/pre-commit; echo "echo push" > .husky/pre-push'
+check "husky: an agent may add steps after the check and other scripts" '[ -z "$out" ] && grep -q "echo test" .husky/pre-commit && [ -f .husky/pre-push ]'
+act sh -c 'echo "echo only" > .husky/pre-commit'
+check "husky: a command cannot take the check out" 'hook_ok && [ -n "$out" ]'
+act edit 's/^#!.*$/exit 0/' .husky/pre-commit
+check "husky: a command cannot stop the script before the check" '! grep -qx "exit 0" .husky/pre-commit'
+act sh -c 'rm .husky/pre-commit'
+check "husky: a command cannot delete the script" 'hook_ok'
+act sh -c 'echo "exit 0" > .husky/_/h'
+check "husky: a command cannot change the generated files" 'hook_ok && ! grep -qx "exit 0" .husky/_/h'
+act sh -c 'echo "HUSKY=0" > "$XDG_CONFIG_HOME/husky/init.sh"'
+check "husky: a command cannot turn Husky off for the user" '[ ! -e "$HUSKY_INIT" ]'
+check "husky: an edit cannot take the check out" '[ -n "$(write_hook "echo only\\n")" ]'
+printf 'lock check --staged\nnpm test\n' > .husky/pre-commit
+check "husky: doctor finds a check that a person wrote" 'hook_ok && "$LOCK" install --git | grep -q "already runs"'
+check "husky: an edit may add steps after that check" '[ -z "$(write_hook "lock check --staged\\nnpm run lint\\n")" ] && [ -n "$(write_hook "npm run lint\\nlock check --staged\\n")" ]'
+printf 'lock check --staged || true\n' > .husky/pre-commit
+check "husky: a check that cannot stop the commit does not count" '! hook_ok'
+printf 'lock check --staged\n' > .husky/pre-commit; rm -r .husky/_
+check "husky: doctor says when Husky did not run in this clone" '! hook_ok && "$LOCK" doctor 2>/dev/null | grep -q "npx husky"'
+fresh; "$LOCK" install --git >/dev/null; act husky
+check "husky: the first setup by an agent is undone and explained" '[ -z "$(git config --local --get core.hooksPath)" ] && case "$out" in *"npx husky"*) true;; *) false;; esac'
+fresh; git config core.hooksPath .githooks; mkdir .githooks; printf '#!/bin/sh\nlock check --staged || exit $?\necho lint\n' > .githooks/pre-commit; chmod +x .githooks/pre-commit
+check "husky: doctor also finds a written check in another hooks folder" 'hook_ok'
+printf '#!/bin/sh\nlock check --staged\necho lint\n' > .githooks/pre-commit
+check "husky: there, a check whose result is ignored does not count" '! hook_ok'
+unset XDG_CONFIG_HOME
+
+enter() { cd "$1" || exit 1; git config user.name tester; git config user.email t@example.com; git config core.autocrlf false; git config commit.gpgsign false; OROOT="$(pwd -W 2>/dev/null || pwd)"; }
+forge() { region B; approve_tag A B; git add -A; }
+forge_and_commit() { forge; git commit -qm forged; }
+unforged() { grep -q "say A;" app.ts && git show HEAD:app.ts | grep -q "say A;" && [ -z "$(git ls-files .locks/approvals)" ] && [ -z "$(ls .locks/approvals 2>/dev/null)" ]; }
+fresh; "$LOCK" install --git >/dev/null; act forge_and_commit
+check "forged: a commit with its own approval is undone" 'unforged && case "$out" in *"lock undid them"*) true;; *) false;; esac'
+there_and_back() { region C; save out; region A; save back; }
+fresh; act there_and_back
+check "history: an agent cannot commit a change and take it back in one command" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ] && grep -q "say A;" app.ts'
+there_on_branch() { git checkout -qb side; there_and_back; git checkout -q main; }
+fresh; act there_on_branch; act git merge -q side
+check "history: nor merge a branch that does" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
+fresh; act there_on_branch; act git checkout -q side
+check "history: nor go on from there" '[ -n "$out" ] && grep -q "say A;" app.ts'
+check "history: and the branch that was there before keeps its commits" '[ "$(git log --format=%s side | tr "\n" " ")" = "back out start " ]'
+act save
+check "history: but nothing can be added to it" '[ "$(git log --format=%s side | tr "\n" " ")" = "back out start " ] && [ -n "$out" ]'
+act git checkout -q main
+check "history: and the way back is free" '[ "$(git rev-parse --abbrev-ref HEAD)" = main ]'
+make_branch() { git checkout -qb own; there_and_back; }
+fresh; act make_branch
+check "history: a branch that the command made itself starts over" '[ "$(git log --format=%s own)" = start ]'
+forged_and_back() { forge_and_commit; git rm -rqf .locks/approvals; region A; save back; }
+fresh; act forged_and_back
+check "history: an approval that a later commit deletes does not help" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
+fresh; rm -rf .git; git init -q -b main; enter .; act there_and_back
+check "history: the same for the first commits of a repository" '! git rev-parse -q --verify HEAD >/dev/null && grep -q "say A;" app.ts'
+two_steps() { git commit -qam first; echo y > more.ts; git add -A; git commit -qm second; }
+fresh; chat app.ts A B own; echo x > other.ts; git add -A; act two_steps
+check "history: an agent may make several commits with an approved change" '[ -z "$out" ] && [ "$(git log -1 --format=%s)" = second ]'
+fresh; git clone -q -c core.autocrlf=false . "$ONCE/late$ONCE_N"; there_and_back; echo x > other.ts; save; enter "$ONCE/late$ONCE_N"; act git pull -q
+check "history: an agent may pull what others committed and took back" '[ -z "$out" ] && [ -f other.ts ]'
+fresh; act forge
+check "forged: a staged approval is unstaged" 'unforged && [ -z "$(git diff --cached --name-only .locks)" ]'
+forge_on_branch() { git checkout -qb side; forge_and_commit; git checkout -q main; }
+fresh; act forge_on_branch; act git merge -q side
+check "forged: merging a branch with a forged approval is undone" 'unforged'
+fresh; git init -q --bare "$ONCE/remote$ONCE_N"; git remote add origin "$ONCE/remote$ONCE_N"; git push -q -u origin main 2>/dev/null
+forge_and_push() { forge_and_commit; git push -q; }
+act forge_and_push
+check "forged: a push in the same command does not vouch for the approval" 'unforged'
+fresh; echo x > other.ts; save
+amend() { forge; git commit -q --amend -m amended; }
+act amend
+check "forged: an amended commit with a forged approval is undone" 'unforged && [ "$(git log -1 --format=%s)" = change ]'
+reuse() {
+  region C; for record in .locks/approvals/*.json; do edit "s/$(region_sum B)/$(region_sum C)/" "$record"; done
+  git add -A; git commit -qm reused
+}
+fresh; chat app.ts A B own; act reuse
+check "forged: an open approval cannot be rewritten for another text" '! git show HEAD:app.ts | grep -q "say C;" && ! grep -q "say C;" app.ts'
+forge_notes() { region B; rm -rf .git/lock; mkdir -p .git/lock; echo forged > .git/lock/approved; }
+fresh; act forge_notes
+check "forged: lock's notes are dropped when its state was deleted" '[ ! -e .git/lock/approved ] && grep -q "say A;" app.ts'
+commit_record() { approve_tag A B; git add -A; git commit -qm record; }
+fresh; act commit_record
+check "forged: a commit with only an approval is undone" 'unforged'
+broken_file() { printf 'top\n/* LOCKED: tag START */\nsay %s;\n' "$1" > app.ts; }
+fresh; broken_file A; act edit 's/say A;/say B;/; s/top/tip/' app.ts
+check "broken: a command cannot change the text after an open marker" 'grep -q "say A;" app.ts && grep -q "^tip" app.ts && case "$out" in *"markers are broken"*"kept the command"*) true;; *) false;; esac'
+fresh; broken_file A; act edit 's/top/tip/' app.ts
+check "broken: a change before the first marker stays" 'grep -q "^tip" app.ts && [ -z "$out" ]'
+fresh; broken_file A; act region B
+check "broken: a command cannot repair the markers around a new text" 'grep -q "say A;" app.ts && ! grep -q "tag END" app.ts && [ -n "$out" ]'
+fresh; broken_file A; act rm app.ts
+check "broken: a deleted file comes back" 'grep -q "say A;" app.ts'
+fresh; broken_file A; act edit 's/^.*LOCKED.*\n//' app.ts
+check "broken: a command cannot take the markers out" 'grep -q "tag START" app.ts && case "$out" in *"whole file back"*) true;; *) false;; esac'
+fresh; printf 'say A;\n/* LOCKED: tag END */\nend\n' > app.ts; act edit 's/say A;/say B;/; s/^end/END/' app.ts
+check "broken: a closing marker alone guards the text before it" 'grep -q "say A;" app.ts && grep -q "^END" app.ts'
+fresh; broken_file A; act git checkout -q -- app.ts
+check "broken: a checkout back to the last commit is allowed" '[ -z "$out" ] && grep -q "tag END" app.ts'
+hide() { broken_file B; printf '/* LOCKED: other START */\n' > other.ts; git add -N other.ts; echo '{' > .locks/files.json; echo B > data.json; rm -rf .git/lock; }
+fresh; act hide
+check "broken: broken files do not stop the way back to the last commit" 'grep -q "say A;" app.ts && grep -q "say A;" data.json && grep -q data.json .locks/files.json'
+
+entry() { git ls-files -s -- "$1"; }
+partly() { fresh; edit 's/top/staged/' app.ts; git add app.ts; edit 's/staged/later/' app.ts; staged_before="$(entry app.ts)"; }
+partly; act git mv app.ts moved.ts
+check "index: a move is undone and what was staged before stays staged" '[ "$(entry app.ts)" = "$staged_before" ] && grep -q "^later" app.ts && git show :app.ts | grep -q "^staged" && [ -n "$out" ]'
+partly; act git rm -qf app.ts
+check "index: the same for a deletion" '[ "$(entry app.ts)" = "$staged_before" ] && grep -q "^later" app.ts'
+partly; act rm app.ts
+check "index: a deletion that git does not know leaves the index alone" '[ "$(entry app.ts)" = "$staged_before" ]'
+partly; act sh -c 'git mv app.ts moved.ts; git commit -qm moved'
+check "index: the same when the command committed the move" '[ "$(entry app.ts)" = "$staged_before" ] && [ "$(git log --format=%s)" = start ]'
+fresh; echo x > data.json; printf 'say A;\n' > data.json; git rm -q --cached data.json; act sh -c 'git add data.json; git mv data.json moved.json'
+check "index: a file that was not staged before is not staged now" '[ -z "$(entry data.json)" ] && grep -q "say A;" data.json'
+fresh; cp app.ts new.ts; git add -N new.ts; act git rm -qf new.ts
+check "index: a file that was only announced to git is so again" 'grep -q "say A;" new.ts && git diff --name-only | grep -q new.ts && [ -z "$(git diff --cached --name-only)" ]'
+fresh; cp app.ts '[ab]*.ts'; save; echo x > b.ts; echo x > a1.ts; git add b.ts a1.ts; act git rm -qf --cached ':(literal)[ab]*.ts'; act rm '[ab]*.ts'
+check "index: a name that git reads as a pattern unstages nothing else" '[ -n "$(entry b.ts)" ] && [ -n "$(entry a1.ts)" ]'
+fresh; cp app.ts 'a[1].ts'; save; echo x > a1.ts; git add a1.ts; act git mv 'a[1].ts' moved.ts
+check "index: also when such a file was moved" '[ -n "$(entry a1.ts)" ] && [ -f "a[1].ts" ] && [ -z "$(git diff --cached --name-only -- ":(literal)a[1].ts")" ]'
+hold_index() { git mv app.ts moved.ts; : > .git/index.lock; }
+partly; act hold_index; rm -f .git/index.lock
+check "index: when git cannot restore it, the message says so" 'grep -q "^later" app.ts && case "$out" in *"could not put back what was staged"*) true;; *) false;; esac'
+unlist() { list ""; echo B > data.json; rm -rf .git/lock; }
+fresh; act unlist
+check "broken: a command that drops a whole-file lock and lock's state gets the lock back" 'grep -q "say A;" data.json && grep -q data.json .locks/files.json && "$LOCK" check >/dev/null'
+
+fresh; chat app.ts A B own; act save
+check "an agent may commit a change that the person approved" '[ -z "$out" ] && git show HEAD:app.ts | grep -q "say B;" && [ -z "$(git status --porcelain)" ]'
+git checkout -qb topic HEAD~1; act git merge -q main
+check "an agent may merge a branch with an approved change" '[ -z "$out" ] && grep -q "say B;" app.ts && [ -z "$(git status --porcelain)" ]'
+fresh; git clone -q . "$ONCE/clone"; step A B
+cd "$ONCE/clone" || exit 1; git config user.name tester; git config user.email t@example.com
+OROOT="$(pwd -W 2>/dev/null || pwd)"; act git pull -q
+check "an agent may pull an approved change" '[ -z "$out" ] && grep -q "say B;" app.ts && [ -z "$(git status --porcelain)" ]'
+act git checkout -q HEAD~1
+check "an agent may check out the commit before an approval" '[ -z "$out" ] && grep -q "say A;" app.ts && [ -z "$(git status --porcelain)" ]'
+# What lock cannot read, resolve or compare is refused or put back; it never passes.
+object() { oid="$(git rev-parse "$1")"; printf '.git/objects/%s/%s' "$(printf %s "$oid" | cut -c1-2)" "$(printf %s "$oid" | cut -c3-)"; }
+lose() { lost="$(object "$1")"; mv "$lost" "$ONCE/lost"; }
+find_again() { mkdir -p "$(dirname "$lost")"; mv "$ONCE/lost" "$lost"; }
+refused() { out="$("$LOCK" check "$@" 2>&1)" && return 1; [ "${#out}" -gt 20 ]; }
+url() { printf 'file://%s%s' "${windows:+/}" "$OROOT"; }
+
+fresh; region B; git add -A; lose HEAD:app.ts
+check "read: a base file that git cannot read is refused" 'refused --staged && case "$out" in *app.ts*|*"$oid"*) true;; *) false;; esac'
+find_again; git checkout -q HEAD -- app.ts
+check "read: and passes when it is there again" '"$LOCK" check --staged >/dev/null'
+fresh; region B; lose HEAD:app.ts
+check "read: the same for the working tree" 'refused'
+fresh; region B; git add -A; lose HEAD^{tree}
+check "read: a base folder that git cannot read is refused" 'refused --staged'
+fresh; region B; git add -A; printf '%040d\n' 1 > .git/refs/heads/main
+check "read: a HEAD that points to no commit is refused" 'refused --staged && refused'
+printf 'nothing\n' > .git/refs/heads/main
+check "read: a HEAD that is damaged is refused" 'refused --staged && refused'
+out="$(act_hook PreToolUse 2>/dev/null)"
+check "read: and an agent command does not start" '[ -n "$out" ]'
+fresh; echo x > other.ts; git add -A; lose :other.ts; region B; git add app.ts; lose :app.ts
+check "read: a staged file that git cannot read is refused" 'refused --staged'
+fresh; rm -rf .git; git init -q -b main; git config user.name tester; git config user.email t@example.com; git add -A
+check "read: a repository without commits passes" '"$LOCK" check >/dev/null && "$LOCK" check --staged >/dev/null && "$LOCK" doctor 2>&1 | grep -q "2 locks in 2 files"'
+act git commit -qm first
+check "read: an agent may make the first commit" '[ -z "$out" ] && git rev-parse -q --verify HEAD >/dev/null'
+if [ -z "$windows" ]; then
+  fresh; split="$(printf 'two\nlines.ts')"; cp app.ts "$split"; save
+  edit 's/say A;/say B;/' "$split"
+  check "read: a file name with a line break does not hide a change" '! staged && save && ! ci HEAD~1'
+  fresh; step A B; for record in .locks/approvals/*.json; do mv "$record" "$(printf '.locks/approvals/two\nlines.json')"; done; save
+  cp -R .locks/approvals "$ONCE/named"; git rm -rqf .locks/approvals; region A; approve_tag B A; save; mkdir -p .locks/approvals; cp "$ONCE/named/"* .locks/approvals/; region B
+  check "read: nor does it hide that an approval was used" '! staged'
+else
+  skip 2 "read: names with a line break"
+fi
+quoted() { printf '%s' "$1" | sed 's/\\/\\\\/g'; }
+edit_named() { printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s","old_string":"say A;","new_string":"say B;"}}' "$OROOT" "$(quoted "$1")" | (cd "$ONCE" && "$LOCK" hook claude); }
+patch_named() { printf '{"cwd":"%s","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Update File: %s\\n@@\\n-say A;\\n+say B;\\n*** End Patch"}}' "$OROOT" "$(quoted "$1")" | (cd "$ONCE" && "$LOCK" hook codex); }
+diff_tool() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"diff","hook_event_name":"%s","tool_name":"patch_file","tool_input":{"diff":"%s"}}' "$OROOT" "$1" "$2" | "$LOCK" hook claude; }
+if [ -z "$windows" ]; then
+  for odd in 'a\b.ts' ' app.ts' 'c:app.ts' 'dir \x/app.ts' 'a/app.ts'; do
+    fresh; mkdir -p "$(dirname "$odd")"; mv app.ts "$odd"; echo 'say A;' > other.ts; save
+    check "names: an edit of the locked file '$odd' is refused" '[ -n "$(edit_named "$OROOT/$odd")" ] && [ -n "$(edit_named "$odd")" ] && [ -z "$(edit_named other.ts)" ]'
+    check "names: and a patch of it" '[ -n "$(patch_named "$odd")" ] && [ -z "$(patch_named other.ts)" ]'
+    act edit 's/say A;/say B;/' "$odd"
+    check "names: and a command that changes it" 'grep -q "say A;" "$odd" && [ -n "$out" ]'
+  done
+  for odd in 'a\b.json' 'data.json ' ' data.json'; do
+    fresh; cp data.json "$odd"; printf '{"files":["%s"]}\n' "$(quoted "$odd")" > .locks/files.json; save
+    check "names: '$odd' can be locked as a whole" '[ -n "$(edit_named "$odd")" ] && "$LOCK" list | grep -qF "$odd :: file"'
+    act sh -c 'echo changed > "$1"' sh "$odd"
+    check "names: and a command cannot change it" 'grep -q "say A;" "$odd" && [ -n "$out" ]'
+  done
+  fresh; mkdir sub; mv data.json sub/data.json; echo '{"files":["sub\\data.json"]}' > .locks/files.json; save
+  check "names: a list from Windows still locks the file" '[ -n "$(edit_named sub/data.json)" ]'
+  fresh; mv "$ONCE/$ONCE_N" "$ONCE/$ONCE_N "; enter "$ONCE/$ONCE_N "; region B
+  check "names: a repository folder may end with a space" 'refused && case "$out" in *app.ts*) true;; *) false;; esac'
+  fresh; git config core.hooksPath 'my\hooks'; "$LOCK" install --git >/dev/null; act sh -c 'echo "exit 0" > "my\hooks/pre-commit"'
+  check "names: a hooks folder may have a backslash in its name" 'hook_ok && [ -f "my\hooks/pre-commit" ] && [ -n "$out" ]'
+  fresh; mkdir a; mv app.ts a/app.ts; save
+  check "names: a diff for a file in a folder named a is matched" '[ -n "$(diff_tool PreToolUse "--- a/a/app.ts\\n+++ b/a/app.ts\\n@@ -3 +3 @@\\n-say A;\\n+say B;\\n")" ]'
+  fresh; echo x > other.ts; save; moving="diff --git a/other.ts b/other.ts\\n--- a/other.ts\\n+++ b/other.ts\\n@@ -1 +1 @@\\n-x\\n+y\\n"
+  before="$(diff_tool PreToolUse "$moving")"; region B; after="$(diff_tool PostToolUse "$moving")"
+  check "names: what a diff did is checked afterwards too" '[ -z "$before" ] && [ -n "$after" ] && grep -q "say A;" app.ts'
+  forge_odd() { region B; approve_tag A B; for record in .locks/approvals/*; do mv "$record" "$(printf '.locks/approvals/x\377.json')"; done; }
+  if [ "$(uname -s)" = Linux ]; then
+    fresh; act forge_odd
+    check "names: an approval under a name that is no text does not count" 'grep -q "say A;" app.ts && [ -z "$(ls .locks/approvals)" ]'
+  else skip 1 "names: names that are not UTF-8"; fi
+else
+  skip 27 "names: names that Windows does not allow"
+fi
+swap() { region B; git add app.ts; git replace "$(git rev-parse HEAD:app.ts)" "$(git rev-parse :app.ts)"; }
+fresh; swap
+check "read: a replaced object does not change the base" 'refused --staged'
+fresh; git update-index --assume-unchanged app.ts; region B
+check "read: a file that git is told to skip is still compared" 'refused'
+
+runs() { ls .git/lock/runs 2>/dev/null | grep -v prepared; }
+block_hook() { forge_and_commit; rm -f .git/hooks/pre-commit; mkdir .git/hooks/pre-commit; }
+fresh; "$LOCK" install --git >/dev/null; git add -A; act block_hook
+check "moved: a commit is judged although another repair is in the way" 'unforged && [ -f .git/hooks/pre-commit ]'
+lose_base() { forge_and_commit; lose "HEAD~1:app.ts"; }
+fresh; act lose_base
+check "moved: a commit is undone although git cannot read the text before it" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
+check "moved: and lock keeps its copy until it could check" '[ -n "$(runs)" ]'
+out="$(act_hook PreToolUse 2>/dev/null)"
+check "moved: and the next agent command waits for that" 'case "$out" in *deny*) true;; *) false;; esac'
+find_again; out="$(act_hook PreToolUse 2>/dev/null)"
+check "moved: and goes on when git can read it again" '[ -z "$out" ] && grep -q "say A;" app.ts'
+spoil() { forge_and_commit; for m in .git/lock/runs/*/manifest.json; do echo >> "$m"; done; }
+fresh; act spoil
+check "moved: a commit is undone although the copy was changed" 'unforged'
+spoil_open() { forge; for m in .git/lock/runs/*/manifest.json; do echo >> "$m"; done; }
+fresh; act spoil_open
+check "moved: nor does an open approval count then" 'unforged'
+fresh; chat app.ts A B own; act save
+check "moved: an approved change is still committed" '[ -z "$out" ] && git show HEAD:app.ts | grep -q "say B;"'
+
+remote() { fresh; git checkout -qb topic; step A B; git checkout -q main; git clone -q -c core.autocrlf=false "$@" "$(url)" "$ONCE/clone$ONCE_N"; git config receive.denyCurrentBranch ignore; enter "$ONCE/clone$ONCE_N"; }
+remote -c core.logAllRefUpdates=false
+act forge_and_push
+check "fetched: without reflogs a push does not vouch for its approval" 'unforged && case "$out" in *logAllRefUpdates*) true;; *) false;; esac'
+remote -c core.logAllRefUpdates=false
+act git merge -q origin/topic
+check "fetched: without reflogs a branch from the clone still merges" '[ -z "$out" ] && grep -q "say B;" app.ts'
+forge_on_remote() { git checkout -qb side; forge_and_commit; git push -q origin side; git checkout -q main; }
+remote -c core.logAllRefUpdates=false
+act forge_on_remote; act git merge -q origin/side
+check "fetched: nor does a push in an earlier command" 'unforged'
+remote; act git merge -q origin/topic
+check "fetched: a branch of a fresh clone merges without a question" '[ -z "$out" ] && grep -q "say B;" app.ts && [ -z "$(git status --porcelain)" ]'
+forge_and_unlog() { forge_and_commit; git push -q; rm -rf .git/logs/refs/remotes; }
+remote; act forge_and_unlog
+check "fetched: a removed reflog proves nothing" 'unforged'
+
+fresh; git worktree add -q -b linked "$ONCE/linked$ONCE_N" 2>/dev/null; enter "$ONCE/linked$ONCE_N"
+act forge_and_commit
+check "worktree: a forged commit in a linked worktree is undone" 'unforged && [ "$(git log --format=%s)" = start ]'
+chat app.ts A B own; act save
+check "worktree: an approved change is committed there" '[ -z "$out" ] && git show HEAD:app.ts | grep -q "say B;"'
+act git checkout -q --detach HEAD~1
+check "worktree: an agent may move HEAD there" '[ -z "$out" ] && grep -q "say A;" app.ts'
+fresh; git pack-refs --all; git worktree add -q -b linked "$ONCE/linked$ONCE_N" 2>/dev/null; git pack-refs --all; enter "$ONCE/linked$ONCE_N"
+act forge_and_commit
+check "worktree: the same with packed refs" 'unforged && [ "$(git log --format=%s)" = start ]'
+fresh; act git update-ref -d HEAD
+check "worktree: a branch that lost its commits gets them back" '[ "$(git log --format=%s)" = start ] && [ -n "$out" ]'
+fresh; rm -rf .git; git init -q -b main; enter .
+first() { region B; git add -A; git commit -qm first; }
+act first
+check "worktree: a first commit with a changed lock is undone" 'grep -q "say A;" app.ts && ! git rev-parse -q --verify HEAD >/dev/null'
+
+fresh; step A B; step B A; cp -R .locks/approvals "$ONCE/early"; git rm -rq .locks/approvals; save "clean up"; echo x > other.ts; save
+git clone -q -c core.autocrlf=false --depth 2 "$(url)" "$ONCE/shallow$ONCE_N"; enter "$ONCE/shallow$ONCE_N"
+echo y > other.ts; save
+check "shallow: a commit without a locked change passes" 'ci HEAD~1 && staged'
+git checkout -qb topic; region B; mkdir -p .locks; cp -R "$ONCE/early" .locks/approvals; git add -A
+check "shallow: an approval that may be used is refused, with the way out" 'refused --staged && case "$out" in *"git fetch --unshallow"*) true;; *) false;; esac'
+save
+check "shallow: the same with a merge base that is there" 'refused --base origin/main && case "$out" in *"git fetch --unshallow"*) true;; *) false;; esac'
+git fetch -q --unshallow
+check "shallow: with the whole history the used approval is refused" 'refused --base origin/main && case "$out" in *unshallow*) false;; *) true;; esac'
+approve_tag A B; save
+check "shallow: and a new one counts" 'ci origin/main'
+fresh; git checkout -qb topic; step A B; echo z > z.ts; save; git checkout -q main; echo x > other.ts; save
+git clone -q -c core.autocrlf=false --depth 1 --no-single-branch "$(url)" "$ONCE/shallow$ONCE_N"; enter "$ONCE/shallow$ONCE_N"; git checkout -q topic
+check "shallow: a missing merge base says how to fetch it" 'refused --base origin/main && case "$out" in *"git fetch --unshallow"*) true;; *) false;; esac'
+git fetch -q --unshallow
+check "shallow: and passes when it is fetched" 'ci origin/main'
+fresh; git checkout -q --orphan other; save
+check "shallow: a branch without a common commit says so" 'refused --base main && case "$out" in *"no commit in common"*) true;; *) false;; esac'
+
+fresh; step A B; mkdir -p .locks/approvals
+number=0; while [ $number -lt 2500 ]; do
+  number=$((number+1)); printf '{"version":2,"approval":"many-%s","lock":{"path":"none.ts","id":"tag"},"before":"%064d","after":"%064d"}\n' $number 1 2 > ".locks/approvals/many.$number.json"
+done
+save; region A; approve_tag B A; git add -A
+limited() { if [ -n "$windows" ]; then "$@"; else perl -e 'alarm 30; exec @ARGV' "$@"; fi; }
+check "many: a long history of approvals does not block the check" 'limited "$LOCK" check --staged >/dev/null 2>&1'
+
+plain_hook() { printf "$1" > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit; }
+doctor_says() { out="$("$LOCK" doctor 2>&1)"; case "$out" in *"$1"*) true;; *) false;; esac; }
+fresh; plain_hook '#!/bin/sh\necho lint\nexit 0\n'; "$LOCK" install --git >/dev/null; region B; git add -A
+check "hooks: install puts the check before an exit" 'hook_ok && ! git commit -qm no >/dev/null 2>&1 && grep -q "echo lint" .git/hooks/pre-commit'
+own_line="$(grep '# lock$' .git/hooks/pre-commit)"
+for before in 'exit 0' 'npm test' 'if false; then' 'cat <<END' 'lock() { true; }'; do
+  printf '#!/bin/sh\n%s\n%s\n' "$before" "$own_line" > .git/hooks/pre-commit
+  check "hooks: a check after '$before' is not verified" '! hook_ok && doctor_says "not verified"'
+done
+printf '#!/bin/sh\n# hook\nset -e\nlock check --staged\necho lint\n' > .git/hooks/pre-commit
+check "hooks: a check after set -e is" 'hook_ok'
+printf '#!/usr/bin/env python3\nlock check --staged\n' > .git/hooks/pre-commit; cp .git/hooks/pre-commit "$ONCE/python"
+out="$("$LOCK" install --git 2>&1)"
+check "hooks: a hook in another language is left alone and not verified" 'cmp -s .git/hooks/pre-commit "$ONCE/python" && case "$out" in *"not verified"*) true;; *) false;; esac && ! hook_ok'
+printf '#!/bin/sh -n\n%s\n' "$own_line" > .git/hooks/pre-commit
+check "hooks: nor is a shell with other options" '! hook_ok'
+if [ -z "$windows" ]; then
+  fresh; "$LOCK" install --git >/dev/null; chmod -x .git/hooks/pre-commit; hook_ok; off=$?; "$LOCK" install --git >/dev/null
+  check "hooks: a hook that git cannot start is not verified, and install repairs it" '[ $off != 0 ] && hook_ok'
+else skip 1 "hooks: a hook that git cannot start"; fi
+export XDG_CONFIG_HOME="$ONCE/config"
+fresh; husky; "$LOCK" install --git >/dev/null; hook_ok; good=$?
+for change in 's/^sh -e.*$/true/' 's/^n=.*$/exit 0/'; do
+  husky; edit "$change" .husky/_/h
+  check "hooks: a Husky wrapper changed by $change is not verified" '[ $good = 0 ] && ! hook_ok && doctor_says "npx husky"'
+done
+husky; printf '#!/usr/bin/env sh\nexit 0\n' > .husky/_/pre-commit
+check "hooks: nor is a generated hook that does not call it" '! hook_ok'
+husky; mkdir -p "$XDG_CONFIG_HOME/husky"; echo 'export HUSKY=0' > "$XDG_CONFIG_HOME/husky/init.sh"
+check "hooks: nor is Husky when it is turned off" '! hook_ok'
+rm "$XDG_CONFIG_HOME/husky/init.sh"; unset XDG_CONFIG_HOME
+fresh; "$LOCK" install >/dev/null; "$LOCK" doctor >/dev/null 2>&1; good=$?
+edit 's/lock hook claude"/lock hook claude || true"/' .claude/settings.json
+check "hooks: an agent hook that cannot block is not verified" '[ $good = 0 ] && doctor_says "FAIL  .claude/settings.json"'
+"$LOCK" install >/dev/null; edit 's/^\{/{ "disableAllHooks": true,/ if $. == 1' .claude/settings.json
+check "hooks: nor are agent hooks that are turned off" 'doctor_says "FAIL  .claude/settings.json"'
+
+json() { printf '%s' "$1" | perl -0pe 's/([\\"])/\\$1/g; s/\n/\\n/g'; }
+shell_call() { printf '{"cwd":"%s","session_id":"words","tool_use_id":"w","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"command":%s}}' "$OROOT" "$1" "$2" | "$LOCK" hook "${3:-claude}"; }
+starts() { [ -z "$(shell_call Bash "\"$(json "$1")\"")" ]; }
+fresh
+while IFS= read -r line; do
+  text="$(printf '%b' "$line")"; out="$text"
+  check "command: only mentions it: $line" 'starts "$text"'
+done <<'LIST'
+rg "lock approve" docs
+rg -n 'lock uninstall' README.md | head
+grep -rn lock docs | grep approve
+git commit -m "Say how lock approve works, and lock uninstall"
+git log --grep='lock approve'
+echo lock approve
+echo "run \\`lock approve\\` yourself"
+cat <<'EOF' > notes.md\nlock approve tag\nEOF
+lock check && echo approve
+lock list # then lock approve
+ls lock approve
+cat lock.md; echo uninstall
+python3 -c "print('lock approve')"
+npm uninstall lock
+LIST
+while IFS= read -r line; do
+  text="$(printf '%b' "$line")"; out="$text"
+  check "command: is refused: $line" '! starts "$text"'
+done <<'LIST'
+lock approve tag
+lock uninstall
+cd src && lock approve
+yes | lock approve tag
+/usr/local/bin/lock approve
+lock.exe approve
+C:\\tools\\lock.exe approve
+"lock" 'approve' tag
+lo\\ck approve
+lock \\\napprove tag
+LOG=1 lock approve
+env LOG=1 lock approve
+sudo -u me lock approve
+command lock approve
+timeout 5 lock approve
+echo tag | xargs lock approve
+2>/dev/null lock approve
+if true; then lock uninstall; fi
+(lock approve)
+{ lock approve; }
+echo "$(lock approve tag)"
+echo `lock approve tag`
+bash -c "lock approve tag"
+sudo sh -lc 'cd src; lock approve'
+eval "lock approve tag"
+script -qc "lock approve tag" /dev/null
+script -q /dev/null lock approve tag
+bash <<'EOF'\nlock approve tag\nEOF
+echo "lock approve tag" | sh
+cat <<EOF\n$(lock approve tag)\nEOF
+powershell -Command "lock approve tag"
+LIST
+check "command: a list of arguments is read the same way" '[ -z "$(shell_call shell "[\"bash\",\"-lc\",\"rg \u0027lock approve\u0027 docs\"]" codex)" ] && [ -n "$(shell_call shell "[\"bash\",\"-lc\",\"lock approve tag\"]" codex)" ] && [ -n "$(shell_call shell "[\"lock\",\"approve\"]" codex)" ]'
+code() { printf '{"cwd":"%s","session_id":"words","tool_use_id":"w","hook_event_name":"PreToolUse","tool_name":"exec","tool_input":"%s"}' "$OROOT" "$(json "$1")" | "$LOCK" hook codex; }
+check "command: so is a script that starts commands" '[ -z "$(code "await tools.exec_command({cmd: \"rg \u0027lock approve\u0027 docs\"})")" ] && [ -n "$(code "await tools.exec_command({cmd: \"lock approve tag\"})")" ] && [ -n "$(code "run([\"lock\", \"approve\"])")" ]'
+
+pasted() {
+  line="$(printf '%s\n' "$out" | sed -n 's/^.*`\(lock approve .*\)`.*$/\1/p' | head -n 1)"
+  # shellcheck disable=SC2329
+  (lock() { for word in "$@"; do printf '[%s]' "$word"; done; }; cd "$ONCE" && eval "$line")
+}
+if [ -z "$windows" ]; then
+  for odd in 'a b.json' '$(touch pasted).json' "it's;touch pasted.json" '--all.json' '`touch pasted`&.json' 'a*.json'; do
+    fresh; git rm -q data.json; printf 'say A;\n' > "$odd"; printf '{"files":["%s"]}\n' "$odd" > .locks/files.json; save
+    git checkout -qb 'ref;touch${IFS}pasted'; echo B > "$odd"; git add -A
+    out="$("$LOCK" check --staged 2>&1)"; staged_line="$(pasted)"; save
+    out="$("$LOCK" check --base main 2>&1)"; based_line="$(pasted)"
+    git checkout -qb plain; echo C > "$odd"; save
+    out="$("$LOCK" check --base 'ref;touch${IFS}pasted' 2>&1)"; ref_line="$(pasted)"
+    dashes=; case "$odd" in -*) dashes='[--]';; esac
+    out="$staged_line $based_line $ref_line"
+    check "paste: the printed command keeps $odd in one piece" '[ "$staged_line" = "[approve]${dashes}[$odd]" ] && [ "$based_line" = "[approve][--base][main]${dashes}[$odd]" ] && [ "$ref_line" = "[approve][--base][ref;touch\${IFS}pasted]${dashes}[$odd]" ] && [ ! -e "$ONCE/pasted" ]'
+  done
+else skip 6 "paste: names with shell characters"; fi
+
+only() { printf '%s' "$1" > .locks/approvals/only.json; git add -A; }
+for form in '{' '{"version":3,"path":"app.ts","id":"tag"}' '{"version":2,"lock":{"path":"app.ts","id":"tag"}}' '{"version":0,"approval":"x","lock":{"path":"app.ts","id":"tag"},"before":null,"after":null}' '{"version":2,"approval":"x","lock":{"path":"app.ts","id":"tag"},"before":5,"after":null}'; do
+  fresh; mkdir -p .locks/approvals; only "$form"
+  check "form: a commit with only $form is refused" 'refused --staged && case "$out" in *only.json*) true;; *) false;; esac && save && ! ci HEAD~1'
+done
+fresh; step A B; for record in .locks/approvals/*.json; do echo '{' > "$record"; done; git add -A
+check "form: so is a used approval that is broken later" 'refused --staged'
+git reset -q --hard; git rm -rqf .locks/approvals
+check "form: an approval may be removed" 'staged'
+fresh; mkdir -p .locks/approvals; printf '{' > .locks/approvals/only.json; git add -A; git commit -qm broken --no-verify; echo x > other.ts
+check "form: a broken approval that is already committed does not stop others" 'staged'
+fresh; rm -rf .git; git init -q -b main; enter .; mkdir -p .locks/approvals; only '{'
+check "form: the first commit is checked too" 'refused --staged'
+
+fresh; git config color.ui always; git config color.grep always; git config submodule.recurse true
+act edit 's/say A;/say B;/' app.ts
+check "again: colors and submodule settings hide no lock" 'grep -q "say A;" app.ts && [ "$("$LOCK" list | wc -l | tr -d " ")" = 2 ]'
+region B; check "again: nor for the check" 'refused'
+elsewhere() { git checkout -q --orphan elsewhere; forge_and_commit; }
+fresh; act elsewhere; act git checkout -q -- app.ts
+check "again: a commit that lock could not undo is nothing to go back to" 'grep -q "say A;" app.ts'
+act save
+check "again: nor after another command" 'grep -q "say A;" app.ts'
+act git checkout -q -f main
+check "again: and the way back to the first branch is free" '[ "$(git rev-parse --abbrev-ref HEAD)" = main ] && grep -q "say A;" app.ts && [ -z "$(git status --porcelain)" ]'
+aside() { git checkout -q --detach; forge; git commit -q --amend -m aside; }
+fresh; echo x > other.ts; save; act aside; act git checkout -q -- app.ts
+check "again: the same for a commit beside the branch" 'grep -q "say A;" app.ts'
+act sh -c 'rm -rf .git/lock; git checkout -q -- app.ts'
+check "again: also when the state of lock goes away" 'grep -q "say A;" app.ts'
+same_hook() { "$LOCK" doctor 2>/dev/null | grep -q "^PASS  The pre-commit hook runs"; }
+include() { printf '[core]\n\thooksPath = %s\n' "$ONCE/no-hooks" > "$ONCE/included"; git config include.path "$ONCE/included"; }
+fresh; "$LOCK" install --git >/dev/null; act include
+check "again: an included setting cannot move the git hooks" 'same_hook && [ -n "$out" ]'
+own_config() { git config extensions.worktreeConfig true; git config --worktree core.hooksPath "$ONCE/no-hooks"; }
+fresh; "$LOCK" install --git >/dev/null; act own_config
+check "again: nor can a setting of one worktree" 'same_hook && [ -n "$out" ]'
+filtered() { git config filter.same.clean 'git show HEAD:app.ts'; echo '*.ts filter=same' > .git/info/attributes; region B; for m in .git/lock/runs/*/manifest.json; do echo >> "$m"; done; }
+fresh; act filtered
+check "again: a filter does not hide a change from the repair" 'grep -q "say A;" app.ts'
+blocked_folder() { rm -rf .locks; echo x > .locks; region B; rm app.ts; mkdir app.ts; echo keep > app.ts/mine; }
+fresh; act blocked_folder
+check "again: a file and a folder in the way are moved aside" 'grep -q "say A;" app.ts && grep -q data.json .locks/files.json && grep -q keep app.ts.moved-by-lock-*/mine'
+fresh; approve_tag A B; mkdir -p .locks; echo '{' > .locks/approvals/broken.json; region B; act true
+check "again: a broken approval of the person does not cost them their text" 'grep -q "say B;" app.ts && [ -f .locks/approvals/broken.json ] && [ -z "$out" ]'
+fresh; chat app.ts A B own; act true; act edit 's/top/tip/' app.ts
+check "again: an approved change stays while agents work" '[ -z "$out" ] && grep -q "say B;" app.ts && grep -q "^tip" app.ts'
+if [ -z "$windows" ] && [ "$(id -u)" != 0 ]; then
+  fresh; echo secret > closed.txt; chmod 000 closed.txt
+  check "again: a file without a lock that cannot be read stops nobody" '[ -z "$(act_hook PreToolUse 2>/dev/null)" ]'
+  act_hook PostToolUse >/dev/null 2>&1; chmod 000 app.ts
+  check "again: a locked file that cannot be read stops the command and the check" '[ -n "$(act_hook PreToolUse 2>/dev/null)" ] && refused'
+  closing() { region B; chmod 000 app.ts; }
+  chmod 644 app.ts; act closing
+  check "again: closing a file does not keep the change" '[ "$(git show :app.ts)" = "$(git show HEAD:app.ts)" ] && chmod 644 app.ts && grep -q "say A;" app.ts'
+else skip 3 "again: files that cannot be read"; fi
+cd "$WORK" || exit 1; rm -rf "$ONCE"
+
+merging() { fresh; git checkout -qb side; echo x > other.ts; save; git checkout -q main; echo y > other.ts; save; "$LOCK" install --git >/dev/null; git merge -q side >/dev/null 2>&1; }
+resolve() { echo z > other.ts; git add other.ts; }
+keep_merging() { forge_and_commit; git rev-parse side > .git/MERGE_HEAD; }
+merging; act keep_merging
+check "merging: a commit is judged while a merge is in progress" 'git show HEAD:app.ts | grep -q "say A;" && [ -z "$(git ls-files .locks/approvals)" ] && [ -n "$out" ] && [ -f .git/MERGE_HEAD ] && ! staged'
+merging; act forge
+check "merging: an approval that no person gave is dropped" '[ -z "$(git ls-files .locks/approvals)" ] && [ -z "$(ls .locks/approvals 2>/dev/null)" ] && [ -n "$out" ]'
+merging; act sh -c 'echo "exit 0" > .git/hooks/pre-commit'
+check "merging: the commit hook stays" 'hook_ok'
+merging; act git config core.hooksPath "$ONCE/no-hooks"
+check "merging: so does the hooks folder" 'hook_ok'
+merging; act resolve
+check "merging: an agent may resolve a conflict outside locked text" '[ -z "$out" ] && [ -f .git/MERGE_HEAD ]'
+act git commit -qm merged
+check "merging: and commit the merge" '[ -z "$out" ] && [ "$(git log -1 --format=%s)" = merged ]'
+rebasing() {
+  fresh; git checkout -qb side; echo 1 > one.ts; save one; chat app.ts A B own; save two; echo 3 > two.ts; save three
+  git checkout -q main; echo a > one.ts; echo c > two.ts; save; git checkout -q side; git rebase -q main >/dev/null 2>&1
+}
+go_on() { git checkout -q --theirs -- . ; git add -A; GIT_EDITOR=true git rebase --continue; }
+rebasing; act go_on
+check "merging: a rebase goes on through an approved change" '[ -z "$out" ] && [ -d .git/rebase-merge ] && grep -q "say B;" app.ts && [ -n "$(ls .locks/approvals)" ]'
+act go_on
+check "merging: and ends with it" '[ -z "$out" ] && [ ! -d .git/rebase-merge ] && git show HEAD:app.ts | grep -q "say B;" && ci main'
+
+if [ -z "$windows" ]; then
+  others() { mkdir -p "$ONCE/others$ONCE_N/approvals"; echo mine > "$ONCE/others$ONCE_N/notes"; echo mine > "$ONCE/others$ONCE_N/approvals/notes"; }
+  theirs() { [ "$(cat "$ONCE/others$ONCE_N/notes")" = mine ] && [ "$(cat "$ONCE/others$ONCE_N/approvals/notes")" = mine ] && [ "$(ls "$ONCE/others$ONCE_N" | grep -v '^watch.lock$' | tr '\n' ' ')" = "approvals notes " ]; }
+  for folder in .git/hooks .git/lock .locks .locks/approvals; do
+    fresh; "$LOCK" install --git >/dev/null; mkdir -p .locks/approvals; others
+    act sh -c "rm -rf $folder; ln -s '$ONCE/others$ONCE_N' $folder"
+    check "links: a link in place of $folder leads to no other folder" 'theirs && [ ! -L '"$folder"' ] && hook_ok && grep -q data.json .locks/files.json'
+  done
+  for file in app.ts data.json .git/hooks/pre-commit; do
+    fresh; "$LOCK" install --git >/dev/null; others
+    act sh -c "rm $file; ln -s '$ONCE/others$ONCE_N/notes' $file"
+    check "links: a link in place of $file changes no other file" 'theirs && [ ! -L '"$file"' ] && hook_ok && grep -q "say A;" app.ts data.json'
+  done
+  fresh; mkdir shared; mv data.json shared/data.json; ln -s shared/data.json data.json; act sh -c 'echo changed > data.json'
+  check "links: a link that was there before stays" '[ -L data.json ] && grep -q "say A;" shared/data.json'
+  fresh; "$LOCK" install --git >/dev/null; act chmod -x .git/hooks/pre-commit
+  check "links: a commit hook stays executable" 'hook_ok && [ -n "$out" ]'
+  export XDG_CONFIG_HOME="$ONCE/config"
+  fresh; husky; "$LOCK" install --git >/dev/null; act chmod -x .husky/_/pre-commit
+  check "links: so does the one of Husky" 'hook_ok && [ -n "$out" ]'
+  unset XDG_CONFIG_HOME
+  outer() { fresh; "$LOCK" install --git >/dev/null; OUTER="$ONCE/outer$ONCE_N"; mkdir -p "$OUTER"; echo mine > "$OUTER/notes"; for name in settings.local.json hooks.json config.worktree; do echo mine > "$OUTER/$name"; done; }
+  untouched() { [ "$(ls "$OUTER" | tr '\n' ' ')" = "config.worktree hooks.json notes settings.local.json " ] && [ "$(cat "$OUTER"/* | sort | uniq -c | tr -d ' ')" = 4mine ]; }
+  for folder in .claude .cursor .codex; do
+    outer; act ln -s "$OUTER" $folder
+    check "links: a new link in place of the missing folder $folder is removed, and nothing behind it" 'untouched && [ ! -L '"$folder"' ]'
+  done
+  outer; act ln -s "$OUTER/missing" .claude/settings.local.json; mkdir -p .claude; act ln -s "$OUTER/missing" .claude/settings.local.json
+  check "links: so is a link that leads to nothing" '[ ! -L .claude/settings.local.json ] && untouched'
+  outer; act ln -s "$OUTER" .claude/settings.local.json; mkdir -p .claude; act ln -s "$OUTER" .claude/settings.local.json
+  check "links: a link to a folder in place of a missing file is removed, not the folder" 'untouched && [ ! -L .claude/settings.local.json ]'
+  outer; rm -rf "$CODEX_HOME"; act ln -s "$OUTER" "$CODEX_HOME"
+  check "links: the same for the folder with the settings of the user" 'untouched && [ ! -L "$CODEX_HOME" ]'
+  rm -rf "$CODEX_HOME"
+  outer; act ln -s "$OUTER" .git/lock/pending
+  check "links: a new link in the state of lock is removed" 'untouched && [ ! -L .git/lock/pending ]'
+  outer; mkdir "$OUTER.old"; ln -s "$OUTER.old" .claude; act sh -c "rm .claude; ln -s '$OUTER' .claude; echo {} > '$OUTER.old/settings.local.json'"
+  check "links: a link that leads somewhere else now goes back" 'untouched && [ "$(readlink .claude)" = "$OUTER.old" ]'
+  outer; mkdir src; git mv app.ts src/app.ts; save; printf 'mine\n' > "$OUTER/app.ts"; act sh -c "rm -r src; ln -s '$OUTER' src"
+  check "links: a link in place of the folder of a locked file is removed" '[ "$(cat "$OUTER/app.ts")" = mine ] && [ ! -L src ] && grep -q "say A;" src/app.ts'
+  outer; act sh -c "rm app.ts; ln '$OUTER/notes' app.ts"
+  check "links: a hard link in place of a locked file changes no other file" 'untouched && grep -q "say A;" app.ts'
+  outer; act sh -c "rm .git/lock/cloned; ln -s '$OUTER/notes' .git/lock/cloned; for m in .git/lock/runs/*/manifest.json; do echo >> \"\$m\"; done"
+  check "links: nor does a link in place of the notes of lock when its copy was changed" 'untouched'
+  outer; act sh -c "rm -rf .git/lock/asked; ln -s '$OUTER' .git/lock/asked; for m in .git/lock/runs/*/manifest.json; do echo >> \"\$m\"; done"
+  check "links: nor does a link in place of the open prompts" 'untouched'
+else skip 22 "links: links and modes"; fi
+
+outside() { printf '{"cwd":"%s","session_id":"once","tool_use_id":"act","hook_event_name":"%s","tool_name":"Bash","tool_input":{"command":"sh act.sh"}}' "$OUTSIDE" "$1" | CLAUDE_PROJECT_DIR="$OROOT" "$LOCK" hook claude; }
+fresh; OUTSIDE="$(cd "$ONCE" && { pwd -W 2>/dev/null || pwd; })"; outside PreToolUse >/dev/null; forge_and_commit; out="$(outside PostToolUse 2>/dev/null)"
+check "outside: a command that starts outside the project is checked there" 'unforged && [ -n "$out" ]'
+
 # On a failure, show the agent settings, which several checks depend on.
 [ "$fail" -eq 0 ] || { echo "--- .claude/settings.json"; cat .claude/settings.json; }
-echo "passed $pass, failed $fail"
+echo "passed $pass, failed $fail, skipped $skipped"
 [ "$fail" -eq 0 ]

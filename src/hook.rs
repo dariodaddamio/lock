@@ -7,13 +7,14 @@
 
 use crate::ask::{self, Ask};
 use crate::paths::{eq, relative, under};
-use crate::regions::{hash, regions, supports_markers};
+use crate::regions::{hash, regions, supports_markers, text_left};
 use crate::repo::{
-    APPROVALS, FILE_LOCKS, WHOLE_FILE, approved, disk_approvals, enclosing_roots, find_root,
-    git_dir, parse_file_locks,
+    APPROVALS, FILE_LOCKS, WHOLE_FILE, disk_approvals, disk_locks, enclosing_roots, find_root,
+    git_dir, one_line, parse_file_locks, read_disk,
 };
-use crate::{guard, patch, pending, shell, watch};
+use crate::{guard, install, patch, pending, shell, watch};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -274,10 +275,36 @@ fn text<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
         .find_map(|key| value.get(*key).and_then(Value::as_str))
 }
 
+fn command_value(value: &Value) -> Option<&Value> {
+    value.get("command").or_else(|| value.get("cmd"))
+}
+
+fn refused_command(
+    command: &str,
+    value: Option<&Value>,
+    script: Option<&Script>,
+) -> Option<String> {
+    if let Some(script) = script {
+        let literals = string_literals(&script.source);
+        let texts: Vec<&str> = literals
+            .iter()
+            .map(String::as_str)
+            .filter(|text| embedded_patch(text).is_none())
+            .collect();
+        return shell::denial_of_texts(&texts);
+    }
+    match value {
+        Some(Value::Array(parts)) => {
+            let parts: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
+            shell::denial_of_list(&parts)
+        }
+        _ => shell::denial(command),
+    }
+}
+
 /// A shell command as text. Codex sends some commands as an argument list.
 fn command_text(value: &Value) -> Option<String> {
-    let command = value.get("command").or_else(|| value.get("cmd"))?;
-    match command {
+    match command_value(value)? {
         Value::String(text) => Some(text.clone()),
         Value::Array(parts) => Some(
             parts
@@ -328,7 +355,7 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
             .into_iter()
             .collect(),
     };
-    let command = shell_command.or_else(|| script.map(|script| script.source));
+    let command = shell_command.or_else(|| script.as_ref().map(|script| script.source.clone()));
     let mut roots = enclosing_roots(&launch_cwd);
     roots.extend(enclosing_roots(&cwd));
     let keys = [
@@ -368,6 +395,9 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
         }
     }
     roots = unique;
+    if roots.is_empty() {
+        roots = project_roots(payload);
+    }
     let Some(root) = roots.first().cloned().or_else(|| find_root(&cwd)) else {
         return Ok(Outcome::Allow);
     };
@@ -527,7 +557,8 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
             }
             return Ok(Outcome::Allow);
         };
-        if let Some(reason) = shell::denial(&command) {
+        let value = command_value(input).or_else(|| command_value(payload));
+        if let Some(reason) = refused_command(&command, value, script.as_ref()) {
             return Ok(Outcome::Deny(reason));
         }
         let mut refusals = Vec::new();
@@ -584,11 +615,13 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
     };
     let refusals = judge_all(&root, &protected, &changes)?;
     if refusals.is_empty() {
-        // A hard link to a file locked as a whole is another path to the same bytes, so
-        // the edit is let through and checked by what it changed, like a shell command.
-        if changes
-            .iter()
-            .any(|change| may_alias_locked_file(&root, &change.path))
+        // A hard link to a file locked as a whole is another path to the same bytes, and a
+        // diff can name and move files in ways that lock does not replay. So the edit is let
+        // through and checked by what it changed, like a shell command.
+        if is_diff(input)
+            || changes
+                .iter()
+                .any(|change| may_alias_locked_file(&root, &change.path))
         {
             watch::before(
                 &root,
@@ -622,6 +655,33 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
     Ok(Outcome::Deny(reasons(&refusals)))
 }
 
+/// The project of an agent whose call starts outside every repository. A command can still
+/// reach the project from there. An edit names its file, so it is not looked up here.
+fn project_roots(payload: &Value) -> Vec<PathBuf> {
+    let tool = text(payload, &["tool_name", "toolName"])
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if EDIT_WORDS.iter().any(|word| tool.contains(word)) {
+        return Vec::new();
+    }
+    let workspaces = payload.get("workspace_roots").and_then(Value::as_array);
+    let mut roots: Vec<PathBuf> = std::env::var_os("CLAUDE_PROJECT_DIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(
+            workspaces
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from),
+        )
+        .flat_map(|folder| enclosing_roots(&folder))
+        .collect();
+    let mut seen = HashSet::new();
+    roots.retain(|root| seen.insert(root.clone()));
+    roots
+}
+
 fn decide_nested_edit(
     host: Host,
     payload: &Value,
@@ -638,6 +698,7 @@ fn decide_nested_edit(
         // A tool lock cannot read, or an edit that may go through a hard link to a
         // file locked as a whole, is checked by what it changed.
         if changes.is_empty()
+            || is_diff(input)
             || changes
                 .iter()
                 .any(|change| may_alias_locked_file(root, &change.path))
@@ -832,19 +893,24 @@ pub(crate) fn canonical_existing(path: &Path) -> Option<PathBuf> {
 pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
     let git = git_dir(root);
     let common = common_dir(&git);
-    let mut dirs = vec![git.join("lock"), git.join("hooks"), common.join("hooks")];
+    let mut dirs = vec![
+        git.join("lock"),
+        git.join("hooks"),
+        common.join("hooks"),
+        common.join("lock").join("cloned"),
+    ];
     // Asking git costs a process on every edit, so it is only asked when some config
     // could move the hooks directory.
     if config_may_set_hooks_path(&git, &common)
         && let Ok(output) = crate::repo::git(root, &["rev-parse", "--git-path", "hooks"])
         && let Ok(path) = String::from_utf8(output)
     {
-        let path = PathBuf::from(path.trim());
-        dirs.push(if path.is_absolute() {
-            path
-        } else {
-            root.join(path)
-        });
+        let path = PathBuf::from(one_line(&path));
+        let path = root.join(path);
+        if install::husky_scripts(&path).is_some() {
+            dirs.extend(guard::husky_settings());
+        }
+        dirs.push(path);
     }
     dirs.into_iter()
         .filter_map(|path| canonical_existing(&path))
@@ -853,10 +919,10 @@ pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
 
 /// The shared git directory of a linked worktree, where its hooks live, or the git
 /// directory itself.
-fn common_dir(git: &Path) -> PathBuf {
+pub(crate) fn common_dir(git: &Path) -> PathBuf {
     match fs::read_to_string(git.join("commondir")) {
         Ok(text) => {
-            let dir = PathBuf::from(text.trim());
+            let dir = PathBuf::from(one_line(&text));
             if dir.is_absolute() {
                 dir
             } else {
@@ -960,18 +1026,33 @@ fn patch_paths(patch: &str) -> Vec<String> {
                 "*** Move to: ",
                 "--- ",
                 "+++ ",
+                "rename from ",
+                "rename to ",
+                "copy to ",
             ]
             .iter()
             .find_map(|prefix| line.strip_prefix(prefix))
         })
-        .map(|path| {
-            path.trim()
-                .trim_start_matches("a/")
-                .trim_start_matches("b/")
-                .to_string()
+        .flat_map(|path| {
+            let path = path.split('\t').next().unwrap_or(path);
+            let short = |path: &'_ str| {
+                ["a/", "b/"]
+                    .iter()
+                    .find_map(|side| path.strip_prefix(side))
+                    .map(str::to_string)
+            };
+            let mut names = vec![path.to_string(), path.trim().to_string()];
+            names.extend(short(path));
+            names.extend(short(path.trim()));
+            names.dedup();
+            names
         })
         .filter(|path| path != "/dev/null")
         .collect()
+}
+
+fn is_diff(input: &Value) -> bool {
+    patch_input(input).is_some_and(|patch| !patch.starts_with("*** Begin Patch"))
 }
 
 fn looks_like_patch(text: &str) -> bool {
@@ -1207,9 +1288,13 @@ fn proposals(
 }
 
 fn approve_hint(id: &str, path: &str) -> String {
-    let target = if id == WHOLE_FILE { path } else { id };
+    let (command, names) = if id == WHOLE_FILE {
+        crate::card::approve_command(None, &[path], cfg!(unix))
+    } else {
+        (format!("lock approve {id}"), String::new())
+    };
     format!(
-        "Nothing was written. If this change is wanted, ask the user to run `lock approve {target}` in their own terminal, then retry the same edit. Do not work around the lock."
+        "Nothing was written. If this change is wanted, ask the user to run `{command}` in their own terminal, then retry the same edit. Do not work around the lock.{names}"
     )
 }
 
@@ -1227,10 +1312,24 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
         )));
     }
 
+    if Path::new(path)
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("pre-commit"))
+        && let Ok(hooks) = install::git_hooks_dir(root)
+        && install::husky_scripts(&hooks).is_some()
+        && canonical_existing(&install::commit_script(&hooks))
+            == canonical_existing(&root.join(path))
+        && !install::keeps_check(before, after)
+    {
+        return Ok(Refusal::hard(format!(
+            "lock: this edit to {path} changes the lock check or what runs before it. Keep everything up to the `lock check --staged` line as it is, or ask the user."
+        )));
+    }
+
     // An agent's settings can sit inside the repository too, such as in a repository
     // of dotfiles, so the full path decides.
     let settings = guard::external_kind(&root.join(path))
-        .or_else(|| eq(path, ".git/config").then_some(guard::Kind::Git));
+        .or_else(|| guard::is_git_config(path).then_some(guard::Kind::Git));
     if let Some(kind) = settings {
         let unknown = matches!(change.after, After::Unknown(_));
         if unknown || guard::weakens(kind, before, after) {
@@ -1282,9 +1381,9 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
         return Ok(None);
     }
 
-    let whole_file = parse_file_locks(fs::read(root.join(FILE_LOCKS)).ok().as_deref())?
-        .iter()
-        .any(|locked| eq(locked, path));
+    // An edit to a file that lock cannot read could change locked text unseen.
+    read_disk(&root.join(path))?;
+    let whole_file = disk_locks(root)?.iter().any(|locked| eq(locked, path));
     // A file is marked only when it holds marker lines. A mention of `LOCKED:` elsewhere, such
     // as inside a string literal, locks nothing; a broken marker structure still counts.
     let marked = supports_markers(path)
@@ -1301,18 +1400,19 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
         )));
     }
 
-    let records = disk_approvals(root, Some(path))?;
+    let records = disk_approvals(root, Some(path), false)?;
     let mut blocked: Vec<Ask> = Vec::new();
     if whole_file {
         let from = before.map(|text| hash(text.as_bytes()));
         let to = after.map(|text| hash(text.as_bytes()));
-        if from != to && !approved(&records, path, WHOLE_FILE, from.as_deref(), to.as_deref()) {
+        if from != to && !records.allow(path, WHOLE_FILE, from.as_deref(), to.as_deref())? {
             pending::save(
                 root,
                 path,
                 WHOLE_FILE,
                 (from.clone(), before.unwrap_or_default()),
                 (to.clone(), after.unwrap_or_default()),
+                None,
                 crate::card::requester(),
             );
             blocked.push(Ask {
@@ -1322,6 +1422,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
                 after: to,
                 before_text: before.unwrap_or_default().to_string(),
                 after_text: after.map(str::to_string),
+                stays: None,
                 lines: None,
                 note: String::new(),
             });
@@ -1346,16 +1447,14 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
             let next = new.iter().find(|candidate| candidate.id == region.id);
             let to = next.map(|candidate| candidate.hash.clone());
             if to.as_deref() == Some(region.hash.as_str())
-                || approved(
-                    &records,
-                    path,
-                    &region.id,
-                    Some(&region.hash),
-                    to.as_deref(),
-                )
+                || records.allow(path, &region.id, Some(&region.hash), to.as_deref())?
             {
                 continue;
             }
+            let stays = match (next, after) {
+                (None, Some(after)) => text_left(&region.text, before.unwrap_or_default(), after),
+                _ => None,
+            };
             pending::save(
                 root,
                 path,
@@ -1366,6 +1465,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
                     next.map(|candidate| candidate.text.as_str())
                         .unwrap_or_default(),
                 ),
+                stays.as_deref(),
                 crate::card::requester(),
             );
             blocked.push(Ask {
@@ -1375,6 +1475,7 @@ fn judge(root: &Path, protected: &[PathBuf], change: &Change) -> Result<Option<R
                 after: to,
                 before_text: region.text,
                 after_text: next.map(|candidate| candidate.text.clone()),
+                stays,
                 lines: Some(region.lines),
                 note: region.note,
             });

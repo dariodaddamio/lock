@@ -4,6 +4,7 @@
 use crate::regions::hash;
 use crate::repo::git_dir;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +18,8 @@ pub struct Pending {
     pub after: Option<String>,
     pub before_text: String,
     pub after_text: String,
+    /// What the file still holds when only the lock goes; see `card::Change`.
+    pub stays: Option<String>,
     /// Which agent and tool asked, in plain words, if the record says.
     pub asked_by: Option<String>,
     /// What the agent said the change is for.
@@ -33,6 +36,8 @@ pub fn dry_run(on: bool) {
     DRY_RUN.store(on, Ordering::SeqCst);
 }
 
+const REMEMBERED: usize = 500;
+
 fn dir(root: &Path) -> PathBuf {
     git_dir(root).join("lock").join("pending")
 }
@@ -48,6 +53,7 @@ pub fn save(
     id: &str,
     before: (Option<String>, &str),
     after: (Option<String>, &str),
+    stays: Option<&str>,
     requester: (Option<&str>, Option<&str>),
 ) {
     if DRY_RUN.load(Ordering::SeqCst) {
@@ -62,6 +68,7 @@ pub fn save(
         "after": after.0,
         "beforeText": before.1,
         "afterText": after.1,
+        "stays": stays,
         "askedBy": requester.0,
         "agentSays": requester.1,
         "at": crate::repo::epoch_seconds(),
@@ -81,6 +88,49 @@ pub fn forget(root: &Path, path: &str, id: &str, after: Option<&str>) {
     }
 }
 
+fn ledger(git: &Path) -> PathBuf {
+    git.join("lock").join("approved")
+}
+
+/// Notes an approval that a person just gave on this machine, by its `Approval::print`. The note sits in
+/// lock's own state, which no agent call may change, so it tells the record of a person
+/// from one that an agent wrote and committed.
+pub fn remember_approval(root: &Path, approval: &str) -> Result<(), String> {
+    let file = ledger(&git_dir(root));
+    let known = fs::read_to_string(&file).unwrap_or_default();
+    let mut ids: Vec<&str> = known.lines().chain([approval]).collect();
+    ids.drain(..ids.len().saturating_sub(REMEMBERED));
+    fs::create_dir_all(git_dir(root).join("lock"))
+        .and_then(|_| fs::write(&file, ids.join("\n") + "\n"))
+        .map_err(|error| format!("could not note the approval: {error}"))
+}
+
+/// Drops the notes of `remember_approval`, when an agent may have written to them.
+pub fn forget_approvals(root: &Path) {
+    let _ = fs::remove_file(ledger(&git_dir(root)));
+}
+
+/// The file of `remember_approval` in this checkout.
+pub fn approval_notes(root: &Path) -> PathBuf {
+    ledger(&git_dir(root))
+}
+
+/// The approvals that a person gave in this checkout or in another worktree of it.
+pub fn remembered_approvals(root: &Path) -> HashSet<String> {
+    let common = crate::hook::common_dir(&git_dir(root));
+    let worktrees = fs::read_dir(common.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path());
+    [common.clone()]
+        .into_iter()
+        .chain(worktrees)
+        .filter_map(|git| fs::read_to_string(ledger(&git)).ok())
+        .flat_map(|text| text.lines().map(str::to_string).collect::<Vec<_>>())
+        .collect()
+}
+
 pub fn list(root: &Path) -> Vec<Pending> {
     let Ok(entries) = fs::read_dir(dir(root)) else {
         return Vec::new();
@@ -98,6 +148,7 @@ pub fn list(root: &Path) -> Vec<Pending> {
                 after: text("after"),
                 before_text: text("beforeText").unwrap_or_default(),
                 after_text: text("afterText").unwrap_or_default(),
+                stays: text("stays"),
                 asked_by: text("askedBy"),
                 agent_says: text("agentSays"),
                 at: value.get("at").and_then(Value::as_u64),

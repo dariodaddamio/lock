@@ -36,7 +36,7 @@ Until a teammate installs `lock`, this is what they see:
 | Where | What happens without `lock` on the PATH |
 | --- | --- |
 | Claude Code | Each tool call is blocked, with a message that links to this project |
-| Cursor | The hook cannot start. Its entry is marked `failClosed`, which tells Cursor to block the call. |
+| Cursor | On macOS and Linux, each call is blocked with a message that links to this project. On Windows the hook fails with the error that `lock` is not recognized. The entry is marked `failClosed`, which tells Cursor to block a call when its hook fails. |
 | Codex | The call runs, and the commit check or CI catches a change to locked text |
 | `git commit`, after an earlier `lock install` | The commit is refused with `lock is not installed` |
 
@@ -61,13 +61,14 @@ jobs:
 ```
 
 The action downloads the release named by its tag, compares it with that release's
-`SHA256SUMS`, and runs `lock check --base`. `fetch-depth: 0` fetches the whole history,
-which the check needs to find the commit where the branch started.
+`SHA256SUMS`, and runs `lock check --base`. `fetch-depth: 0` fetches the whole history. The
+check needs it to find the commit where the branch started, and to see whether an approval
+was used before. Without it, versions after 0.3.6 fail and say so.
 
 | Input | Default | What it sets |
 | --- | --- | --- |
 | `version` | The tag after `@`, here `v0.3.6` | The release to download. Set it if you pin the action to a commit or a branch, because a release exists only for a tag. |
-| `base` | On a pull request, its base branch. On a push, the commit before the push, or the parent commit if there is none, such as for a new branch. | The ref to compare with. The check starts at the commit where the two histories split. |
+| `base` | On a pull request, its base branch. On a push, the commit before the push. For a new branch, the default branch, and in versions up to 0.3.6 the parent commit. | The ref to compare with. The check starts at the commit where the two histories split. |
 
 Then make the `locks` job a required status check for the main branch, in the branch
 protection rule on GitHub. Without that, a pull request can be merged while the check is
@@ -107,40 +108,54 @@ With `v0.3.6`, the version in the workflow above, the job prints one line for ea
 LOCKED src/pricing.ts :: pricing-copy changed without approval. Run `lock approve pricing-copy` in your own terminal, then commit again.
 ```
 
-The change is already committed, so `lock approve` alone finds nothing to approve. If you
-did approve it and the check still fails, the approval may have
-[a file name that was used before](/lock/using/#how-long-an-approval-lasts).
+The change is already committed, so `lock approve` alone finds nothing to approve. It needs
+`--base` with the ref that the job compared with. Newer versions print the whole command:
+
+```text
+Lock: 1 locked change has no approval:
+  src/pricing.ts  "pricing-copy"  1 line changed
+The change is committed already. Approve it in your own terminal with
+`lock approve --base origin/main pricing-copy`, then commit the new approval.
+```
+
+If you did approve the change and the check still fails, the approval may be
+[used up](/lock/using/#how-long-an-approval-lasts).
 
 ### On a pull request
 
 The job compares your branch with the commit where it left its target branch. To keep the
-change, take your commits back to that commit, approve the change, and commit again. Commit
-or stash other work first, because everything that is staged goes into the new commit. In
-this example the target branch is `main`. If your workflow sets `base`, use that ref in
-place of `origin/main`.
+change, approve it and add the approval in a new commit. In this example the target branch
+is `main`. If your workflow sets `base`, use that ref in place of `origin/main`.
 
 ```sh
 git fetch origin
-git reset --soft "$(git merge-base origin/main HEAD)"
-git diff --cached
-lock approve
+lock approve --base origin/main
 git status -uall
 git add -- .locks/approvals/<approval-file>.json
-git commit
+git commit -m "Approve the new tagline"
+git push
 ```
 
-`git reset --soft` keeps your changes staged, and `git diff --cached` shows them, so you can
-check that they are yours before you go on. The branch becomes one commit, so you have to
-force-push it. If other people work on the same branch, agree on that with them first.
+The check looks at each commit of the branch, not only at the result. When three commits
+changed a lock one after the other, `lock approve --base` shows three changes, and each one
+needs an approval. The commit is named next to each change.
 
-If you do not want the change, restore the locked text in a new commit instead, and the
-check passes. Your own commit check compares with the last commit, so it asks for
-`lock approve` before it accepts that commit.
+If you do not want the change, take its commit out of the branch, for example with
+`git rebase -i`, or combine it with the commit that restores the text. A new commit that
+restores the locked text is not enough: the text that nobody approved would stay in the
+history, and a checkout would bring it back. Changing the commits of a branch needs a
+force-push. If you cannot do that, approve both changes instead, the one away from the
+locked text and the one back to it. Version 0.3.6 looks only at the result.
+
+Version 0.3.6 has no `--base`. There, run
+`git reset --soft "$(git merge-base origin/main HEAD)"`, look at `git diff --cached`, run
+`lock approve`, and commit the changes with the approval. The branch becomes one commit,
+so you have to force-push it.
 
 ### After a push to the main branch
 
-Do not reset here, because other people may already have pulled these commits. The job
-compared the push with the commit before it. The next push is compared with the commit that
-is there now, so the unapproved text counts as the locked text from then on, and no later
-check reports it. If you do not want it, restore the old text, run `lock approve`, and
-commit both.
+The job compared the push with the commit before it. The next push is compared with the
+commit that is there now, so the unapproved text counts as the locked text from then on,
+and no later check reports it. To keep the text, run the command that the job printed and
+commit the approval, so that the record exists. If you do not want the text, restore the
+old one, run `lock approve`, and commit both.
