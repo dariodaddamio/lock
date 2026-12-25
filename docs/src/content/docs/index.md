@@ -7,12 +7,12 @@ hero:
   tagline: "<code>lock</code> refuses or undoes a coding agent's changes to the parts of your repository that you marked as settled, until you approve the exact change."
   actions:
     - text: Get started
-      link: /lock/#quick-start
+      link: /#quick-start
     - text: View on GitHub
       link: https://github.com/dariodaddamio/lock
 ---
 
-![An agent's edit to a locked tagline is refused, and the file on disk stays unchanged](/lock/edit-before-after.svg)
+![An agent's edit to a locked tagline is refused, and the file on disk stays unchanged](/edit-before-after.svg)
 
 Some parts of a project are settled, such as the copy on a landing page, a
 released changelog entry, or the timing of an animation. A coding agent cannot
@@ -20,7 +20,7 @@ tell which parts those are, so it improves whatever looks improvable. A rule in
 `AGENTS.md` does not stop it, because an agent can forget a rule in a long session.
 With `lock`, you mark the settled parts once. An agent's edit to them is then refused
 before it is written, a shell command's change to them is put back when the command ends,
-and a commit that contains an unapproved change is refused. [Limits](/lock/limits/) lists
+and a commit that contains an unapproved change is refused. [Limits](/limits/) lists
 the cases that these checks do not catch.
 
 ## Quick start
@@ -131,16 +131,16 @@ The setup works when that edit is refused and the text stays as it was.
 When the agent edits the locked text, it gets a refusal that names the file, the lock,
 and the lines that would change, and the file stays as it was. If you want the change,
 you approve it in the Claude Code chat or with `lock approve` in your terminal.
-[Using lock](/lock/using/) describes both.
+[Using lock](/using/) describes both.
 
 An approval is a small JSON file in `.locks/approvals/` that allows one exact change to
-one lock. You [commit it together with the change](/lock/using/#commit-the-change-with-its-approval).
+one lock. You [commit it together with the change](/using/#commit-the-change-with-its-approval).
 
 A teammate who clones the repository gets the agent hooks with it, but still has to
 install `lock`. Until then, the hooks in Claude Code and Cursor block the agent's tool
 calls and say where to get `lock`. Codex does not block the call, so there the commit
 check or CI catches the change.
-[Team setup](/lock/team/) covers this case.
+[Team setup](/team/) covers this case.
 
 ## At a glance
 
@@ -148,14 +148,14 @@ check or CI catches the change.
 | --- | --- |
 | Agents | Claude Code, Codex, and Cursor |
 | Platforms | macOS (Apple silicon and Intel), Linux (x64 and ARM64), and Windows (x64 and ARM64) |
-| File types | Most code, style, markup, and config files, as [listed in Lock markers](/lock/markers/). Any other file can be locked as a whole. |
+| File types | Most code, style, markup, and config files, as [listed in Lock markers](/markers/). Any other file can be locked as a whole. |
 | Requirements | git. There is no server, account, or background process. |
 | Size | One binary of 1.5 to 2.2 MB, downloaded as about 0.7 to 1 MB (version 0.4.0) |
-| Speed | In [one CI benchmark](https://github.com/dariodaddamio/lock/actions/runs/50140426053), 1 to 9 ms before an edit. Before a shell command, 27 to 204 ms in a repository with 10 files, and 0.5 to 3.4 seconds in one with 10,000 files and 300 locks. See [Speed and size](/lock/how-it-works/#speed-and-size). |
+| Speed | In [one CI benchmark](https://github.com/dariodaddamio/lock/actions/runs/50140426053), 1 to 9 ms before an edit. Before a shell command, 27 to 204 ms in a repository with 10 files, and 0.5 to 3.4 seconds in one with 10,000 files and 300 locks. See [Speed and size](/how-it-works/#speed-and-size). |
 
 ## Next
 
-- [Using lock](/lock/using/): lock text, approve a change, remove a lock
-- [How it works](/lock/how-it-works/): the five points where `lock` checks a change
-- [Limits](/lock/limits/): what `lock` does not stop, and what catches it instead
-- [Team setup](/lock/team/): the CI check and code owner review
+- [Using lock](/using/): lock text, approve a change, remove a lock
+- [How it works](/how-it-works/): the five points where `lock` checks a change
+- [Limits](/limits/): what `lock` does not stop, and what catches it instead
+- [Team setup](/team/): the CI check and code owner review

@@ -3,8 +3,7 @@ import starlight from '@astrojs/starlight';
 import starlightThemeBlack from 'starlight-theme-black';
 
 export default defineConfig({
-  site: 'https://dariodaddamio.github.io',
-  base: '/lock',
+  site: 'https://lock.dariodaddamio.com',
   integrations: [
     starlight({
       title: 'lock',

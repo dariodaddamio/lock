@@ -1,7 +1,7 @@
 # lock
 
 [![CI](https://github.com/dariodaddamio/lock/actions/workflows/ci.yml/badge.svg)](https://github.com/dariodaddamio/lock/actions/workflows/ci.yml)
-[![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://dariodaddamio.github.io/lock/)
+[![Docs](https://img.shields.io/badge/docs-lock.dariodaddamio.com-blue)](https://lock.dariodaddamio.com/)
 [![Release](https://img.shields.io/github/v/release/dariodaddamio/lock)](https://github.com/dariodaddamio/lock/releases/latest)
 [![crates.io](https://img.shields.io/crates/v/lock-hook)](https://crates.io/crates/lock-hook)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -57,18 +57,18 @@ export const tagline = "Pay for what you ship.";
 Commit the two lines and run `lock doctor`, which checks the setup. Then ask the agent to
 change the tagline with its edit tool. The setup works when the edit is refused and the
 line stays as it was. The
-[full quick start](https://dariodaddamio.github.io/lock/#quick-start) covers the trust
+[full quick start](https://lock.dariodaddamio.com/#quick-start) covers the trust
 prompt of each agent and installing with cargo.
 
 ## Documentation
 
-- [Using lock](https://dariodaddamio.github.io/lock/using/): lock text, approve a change, remove a lock.
-- [How it works](https://dariodaddamio.github.io/lock/how-it-works/): the five points where `lock` checks a change.
-- [Limits](https://dariodaddamio.github.io/lock/limits/): what `lock` does not stop, and what catches it instead.
-- [Commands](https://dariodaddamio.github.io/lock/commands/): every command, exit code, and environment variable.
-- [Lock markers](https://dariodaddamio.github.io/lock/markers/): marker syntax and supported file types.
-- [Team setup](https://dariodaddamio.github.io/lock/team/): the CI check and code owner review.
-- [Questions](https://dariodaddamio.github.io/lock/faq/): moves, refused commits, updating, removing.
+- [Using lock](https://lock.dariodaddamio.com/using/): lock text, approve a change, remove a lock.
+- [How it works](https://lock.dariodaddamio.com/how-it-works/): the five points where `lock` checks a change.
+- [Limits](https://lock.dariodaddamio.com/limits/): what `lock` does not stop, and what catches it instead.
+- [Commands](https://lock.dariodaddamio.com/commands/): every command, exit code, and environment variable.
+- [Lock markers](https://lock.dariodaddamio.com/markers/): marker syntax and supported file types.
+- [Team setup](https://lock.dariodaddamio.com/team/): the CI check and code owner review.
+- [Questions](https://lock.dariodaddamio.com/faq/): moves, refused commits, updating, removing.
 
 ## Contributing
 
