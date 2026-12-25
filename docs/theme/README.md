@@ -32,7 +32,7 @@ It lives here because this repository is public, so a build needs no access toke
 
 - The `description` of a page is its first sentence, in larger type below the title.
 - ` ```sh title="Install" ` gives a code block a caption. Every block gets a copy button.
-- A table scrolls sideways when it does not fit. On a phone, one with four columns or more shows each row as a block, unless it holds numbers. A table with an empty heading row is shown without it.
+- A table scrolls sideways when it does not fit. On a phone, one with four columns or more shows each row as a block, unless it holds numbers. The first cell is bold there, except for text with the class `plain`. A table with an empty heading row is shown without it.
 
 ```mdx
 import Flow from 'docs-theme/Flow.astro';
