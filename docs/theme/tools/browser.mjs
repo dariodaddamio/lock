@@ -1,5 +1,6 @@
-// Finds Playwright in the site or on the machine. The site does not depend on it.
+// Finds a Playwright that has its browser, in the site or on the machine. The site does not depend on it.
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
@@ -11,10 +12,11 @@ function find() {
   ];
   for (const place of places) {
     try {
-      return place();
+      const found = place();
+      if (existsSync(found.chromium.executablePath())) return found;
     } catch {}
   }
-  throw new Error('This tool needs Playwright: npm install -g playwright');
+  throw new Error('This tool needs Playwright with its browser: npx playwright install chromium');
 }
 
 export const { chromium } = find();

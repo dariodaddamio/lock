@@ -2,14 +2,30 @@
 import '@astrojs/starlight/style/markdown.css';
 
 /** Keeps a short word with a hyphen, such as --hard, on one line. */
-const whole = (code: string) => code.replace(/[^\s<>]*-[^\s<>]*/g, (word) => (word.length > 24 ? word : `<span class="word">${word}</span>`));
+const whole = (code: string) => code.replace(/[^\s<>]*-[^\s<>]*/g, (word) => (word.length > 16 ? word : `<span class="word">${word}</span>`));
+
+/** On a phone, a table with four columns or more shows each row as a block with the names of the columns. */
+const stack = (table: string) => {
+  const heads = [...table.matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((match) => match[1].replace(/<[^>]+>/g, '').trim());
+  if (heads.length < 4 || /<th\b[^>]*right/.test(table)) return table;
+  return table
+    .replace(/<table\b/, '<table class="stack" role="table"')
+    .replaceAll('<tr', '<tr role="row"')
+    .replace(/<tr role="row"[^>]*>[\s\S]*?<\/tr>/g, (row) => {
+      let column = 0;
+      const label = () => (heads[column++] ?? '').replaceAll('"', '&quot;').replace(/[^?:]$/, '$&:');
+      return row
+        .replace(/<th\b/g, '<th role="columnheader"')
+        .replace(/<td\b/g, () => `<td role="cell" data-label="${label()}"`);
+    });
+};
 
 /** Each table gets a box that scrolls sideways on its own. A table without headings loses the empty row. */
 const html = (await Astro.slots.render('default'))
   .replace(/<thead>\s*<tr>(?:\s*<th[^>]*>\s*<\/th>)+\s*<\/tr>\s*<\/thead>/g, '')
-  .replace(/<code>([^<]*-[^<]*)<\/code>/g, (_, code) => `<code>${whole(code)}</code>`)
-  .replaceAll('<table', '<div class="table"><table')
-  .replaceAll('</table>', '</table></div>');
+  .replace(/<code([^>]*)>([^<]*-[^<]*)<\/code>/g, (_, rest, code) => `<code${rest}>${whole(code)}</code>`)
+  .replace(/<td([^>]*)>\s+<\/td>/g, '<td$1></td>')
+  .replace(/<table\b[\s\S]*?<\/table>/g, (table) => `<div class="table">${stack(table)}</div>`);
 ---
 
 <div class="sl-markdown-content" set:html={html} />

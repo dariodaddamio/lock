@@ -96,7 +96,13 @@ export default function docsTheme() {
           name: 'docs-theme:code',
           hooks: {
             'astro:config:setup': ({ updateConfig: update }) =>
-              update({ markdown: { shikiConfig: { theme: 'css-variables', transformers: [codeTitle] } } }),
+              update({
+                markdown: {
+                  // Quoted messages and options such as --base keep their characters.
+                  smartypants: false,
+                  shikiConfig: { theme: 'css-variables', transformers: [codeTitle] },
+                },
+              }),
           },
         });
       },
