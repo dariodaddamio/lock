@@ -116,7 +116,7 @@ The change is already committed, so `lock approve` alone finds nothing to approv
 `lock approve pricing-copy` and have no `--base`.
 
 If you did approve the change and the check still fails, the approval may be
-[used up](/lock/using/#how-long-an-approval-lasts).
+[used up](/using/#how-long-an-approval-lasts).
 
 ### On a pull request
 

@@ -70,7 +70,7 @@ A call that runs in the foreground is checked when it finishes. A command that r
 the background reports back before it is done, so `lock` checks it when the turn ends,
 together with any call of that session that never reported back.
 
-![A script changes an unlocked line and a locked line, and lock keeps the first change and puts back the second](/lock/script-before-after.svg)
+![A script changes an unlocked line and a locked line, and lock keeps the first change and puts back the second](/script-before-after.svg)
 
 The same check guards everything that decides whether `lock` runs at all. An agent
 cannot write an approval file, remove a whole-file lock, change or remove the

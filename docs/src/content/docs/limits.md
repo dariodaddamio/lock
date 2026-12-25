@@ -4,7 +4,7 @@ title: Limits
 
 This page lists the ways in which locked text can still change without your approval, and
 what catches each one. Read it before you decide whether you need the
-[CI check and code owner review](/lock/team/).
+[CI check and code owner review](/team/).
 
 `lock` checks an agent's tool calls. The agent runs as you, on your machine, so a process
 that no tool call covers can write to any file that you can write to. An edit tool is
@@ -66,9 +66,9 @@ PATH, `lock` does not notice, and that program can let every change through.
 
 **A push inside an agent command.** `lock` undoes the local commit after the command, but
 the pushed commit stays on the remote. When the commit has no approval, a
-[required `locks` check](/lock/team/#2-run-the-check-in-ci) keeps the pull request from
+[required `locks` check](/team/#2-run-the-check-in-ci) keeps the pull request from
 being merged. When it brings a forged approval, CI accepts it, because CI trusts the file.
-Then only a [code owner who reviews `.locks/`](/lock/team/#3-require-a-review-of-each-approval)
+Then only a [code owner who reviews `.locks/`](/team/#3-require-a-review-of-each-approval)
 can stop it. A push straight to an unprotected branch lands in both cases, so stop direct
 pushes to your main branch as well.
 
