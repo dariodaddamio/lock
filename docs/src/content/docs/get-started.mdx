@@ -1,0 +1,87 @@
+---
+title: See Lock stop an agent in five minutes
+description: Install the command, add the hooks to one repository, lock one line and ask an agent to change it.
+---
+
+## 1. Install the command
+
+On macOS, on Linux, or in Git Bash on Windows:
+
+```sh title="Shell"
+curl -fsSL https://raw.githubusercontent.com/dariodaddamio/lock/main/install.sh | sh
+```
+
+On Windows. Use this one on ARM64, because the shell installer has only the x64 program:
+
+```powershell title="PowerShell"
+irm https://raw.githubusercontent.com/dariodaddamio/lock/main/install.ps1 | iex
+```
+
+Open a new terminal and check that `lock --version` works. The installer downloads the latest release and compares it with the release's `SHA256SUMS` file. If the two do not match, it installs nothing. It puts `lock` in `~/.local/bin`, or in `%LOCALAPPDATA%\Programs\lock` with PowerShell. If that folder is not on your PATH, the shell installer prints the line to add to your shell profile.
+
+With Rust, `cargo install lock-hook` works too. The version on crates.io can be older than the [latest release](https://github.com/dariodaddamio/lock/releases).
+
+## 2. Add the hooks to a repository
+
+```sh title="In your repository"
+lock install
+```
+
+A hook is a command that a program runs at a fixed moment. The agent then runs `lock` before and after each tool call and at the end of each turn, and Git runs it before each commit.
+
+| File | Hooks for | Commit it? |
+| --- | --- | --- |
+| `.claude/settings.json` | Claude Code | Yes |
+| `.codex/hooks.json` | Codex | Yes |
+| `.cursor/hooks.json` | Cursor | Yes |
+| `.git/hooks/pre-commit` | Git, before a commit | No. Git does not share it, so each clone runs `lock install` once. |
+
+Running it again changes nothing. If Git ignores one of the hook files, `lock install` prints the `.gitignore` lines that fix it. If `core.hooksPath` is set, the commit check goes into that folder. With Husky 9 it goes into `.husky/pre-commit`, which you commit. A hook that is not a shell script stays as it is, and `lock install` tells you what to add.
+
+## 3. Let the agent run the hooks
+
+An agent finds `lock` on the PATH that it had when it started. If the installation changed your PATH, restart your agents from a terminal where `lock --version` works.
+
+| Agent | What you do once |
+| --- | --- |
+| Claude Code | Accept the prompt to trust the folder. No hook runs before that. A running session loads the new hooks by itself. |
+| Codex | Restart it, trust the folder, then open `/hooks` and review the hooks. It skips a hook that you have not reviewed, and asks again when a later `lock install` changes it. If it still does not find `lock`, run `codex app-server daemon restart`. |
+| Cursor | Restart it, reopen the project and check that the hooks appear in the **Hooks** tab under **Customize**. |
+
+## 4. Lock one line
+
+Ask your agent, for example "Lock the pricing tagline", or type the two comment lines yourself:
+
+```ts title="src/pricing.ts"
+/* LOCKED: pricing-copy START */
+export const tagline = "Pay for what you ship.";
+/* LOCKED: pricing-copy END */
+```
+
+Commit it, because the commit check compares each change with the last commit. A new lock needs no approval.
+
+## 5. Try to break it
+
+Ask the agent to change the locked line with its edit tool. The setup works when the edit is refused and the line stays as it was. This is what the agent reads:
+
+```text title="The refusal"
+Lock stopped this edit because it changes locked text. Nothing was written.
+
+  File         src/pricing.ts
+  Lock         "pricing-copy", lines 1-3
+  Change       1 line changed
+               - export const tagline = "Pay for what you ship.";
+               + export const tagline = "Ship faster.";
+  Asked by     Claude Code, Edit tool
+  If approved  this exact new text is allowed once. The lock stays on.
+```
+
+If the edit goes through, run `lock doctor`. It checks each part of the setup and prints a fix under each problem. Its last check replays an edit to one of your locks:
+
+```text title="From lock doctor"
+PASS  Canary: an agent's edit to src/pricing.ts :: pricing-copy would be denied
+```
+
+That line shows that Lock would refuse the edit. It cannot show that your agent runs the hook. [When a change got through](/limits/#when-a-change-got-through) lists the usual causes.
+
+[Lock and approve](/using/) explains how to say yes to a change. For a repository with several people, continue with [Team and CI](/team/).
