@@ -222,6 +222,7 @@ main footer > a { display: inline-flex; align-items: center; gap: 0.5rem; min-he
   .sl-markdown-content .stack td:empty { display: none; }
   .sl-markdown-content .stack td:not(:first-child)::before { color: var(--ink-soft); content: attr(data-label) " "; }
   .sl-markdown-content .stack td:first-child { font-weight: 600; }
+  .sl-markdown-content .stack .plain { font-weight: 400; }
 }
 /* Large text on a small screen leaves room for the magnifier only. */
 @media (max-width: 20rem) {
