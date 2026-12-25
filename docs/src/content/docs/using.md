@@ -11,7 +11,7 @@ change that an agent asks for.
 | Let the agent change locked text | Ask for the change, and [approve it](#approve-an-agents-change) | Lets through the exact change that you approved. |
 | Change locked text yourself | Edit it, run `lock approve`, and commit | Refuses the commit until the change has an approval. |
 | Remove a lock | [Delete its markers and approve that](#remove-a-lock) | Drops the lock with the commit. |
-| Move or rename a locked file | [Move it, run `lock approve`, and commit](/lock/faq/#what-happens-when-locked-text-is-moved-or-renamed). If the whole file is locked, change its path in `.locks/files.json` too. | Counts the move as removing the lock from the old path. Markers move with the text, but a whole-file lock covers only the path in the list. |
+| Move or rename a locked file | [Move it, run `lock approve`, and commit](/faq/#what-happens-when-locked-text-is-moved-or-renamed). If the whole file is locked, change its path in `.locks/files.json` too. | Counts the move as removing the lock from the old path. Markers move with the text, but a whole-file lock covers only the path in the list. |
 
 ## Approve an agent's change
 
@@ -34,7 +34,7 @@ If you say yes, the agent sends the same edit again, and this time `lock` has Cl
 open its own edit prompt with the diff. The first refusal is there because that prompt
 does not say that the text is locked.
 
-![In Claude Code, lock refuses the first edit, the agent asks the user, and the retried edit opens Claude Code's edit prompt with the diff](/lock/approve-in-chat.svg)
+![In Claude Code, lock refuses the first edit, the agent asks the user, and the retried edit opens Claude Code's edit prompt with the diff](/approve-in-chat.svg)
 
 - **Yes** lets the edit through, and `lock` then writes the approval to
   `.locks/approvals/`.
@@ -53,7 +53,7 @@ Run `lock approve` inside the repository, in a separate terminal where you can t
 answer. It lists the pending changes, then shows each one as a card: the file, the lock
 with its lines and its note, who asked, the diff, and what a yes allows.
 
-![lock approve lists the pending changes, shows a card with the file, the lock and its note, who asked and the diff, says what a yes allows; you press y, and the approval is recorded](/lock/approve.svg)
+![lock approve lists the pending changes, shows a card with the file, the lock and its note, who asked and the diff, says what a yes allows; you press y, and the approval is recorded](/approve.svg)
 
 Under each card it asks one question. Type a key and press Enter:
 
@@ -96,7 +96,7 @@ matches the lock id or path that you typed. Run `lock approve` without a name to
 of them. A change that was already committed with `git commit --no-verify` does not show up
 either, because `lock approve` compares with the last commit. Run
 `lock approve --base origin/main` for that one, with the branch that you want to merge into.
-[Team setup](/lock/team/#when-the-check-fails) has the steps.
+[Team setup](/team/#when-the-check-fails) has the steps.
 
 ## Commit the change with its approval
 

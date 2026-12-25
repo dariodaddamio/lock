@@ -30,7 +30,7 @@ Whether the agent trusts it is something `lock` cannot see.
 | Command | What it does |
 | --- | --- |
 | `lock list` | Prints each lock in the working tree as `path :: id`. |
-| `lock approve [<id> or <path>...] [--reason <text>] [--base <ref>]` | Shows each blocked, staged or uncommitted change to locked text and records the ones that you accept. With `--base`, it shows the changes that were committed since your branch split off from that ref. It runs only for a person at a terminal. `--reason` is stored in each approval of that run. [Using lock](/lock/using/#in-your-terminal) explains the screen. |
+| `lock approve [<id> or <path>...] [--reason <text>] [--base <ref>]` | Shows each blocked, staged or uncommitted change to locked text and records the ones that you accept. With `--base`, it shows the changes that were committed since your branch split off from that ref. It runs only for a person at a terminal. `--reason` is stored in each approval of that run. [Using lock](/using/#in-your-terminal) explains the screen. |
 
 `lock approve` also lists a change to your agent or git settings that `lock` put back
 while an agent command ran. A yes writes your version back.
