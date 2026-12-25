@@ -173,6 +173,7 @@ for (const width of [1440, 390]) {
   await page.waitForSelector('.finder li a');
   await press(page, 'ArrowDown');
   await Promise.all([page.waitForURL((url) => url.pathname === new URL(goal, site.address).pathname), press(page, 'Enter')]).catch(() => bad(where, 'Enter does not open a result'));
+  await page.waitForLoadState();
   if (width === 390) {
     await page.goto(site.address + pages.find((path) => path !== '/'));
     await page.focus('.pages-toggle');

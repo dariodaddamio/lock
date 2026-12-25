@@ -215,6 +215,13 @@ main footer > a { display: inline-flex; align-items: center; gap: 0.5rem; min-he
   .search { flex: 1 1 auto; }
   .search kbd { display: none; }
   .sl-markdown-content :is(th, td) { padding-inline: 0.5rem; }
+  .sl-markdown-content .stack :is(tbody, tr, td) { display: block; margin: 0; }
+  .sl-markdown-content .stack thead { display: none; }
+  .sl-markdown-content .stack tr { border-bottom: 1px solid var(--hairline); padding-block: 0.75rem; }
+  .sl-markdown-content .stack td { border: 0; padding: 0.125rem 0; }
+  .sl-markdown-content .stack td:empty { display: none; }
+  .sl-markdown-content .stack td:not(:first-child)::before { color: var(--ink-soft); content: attr(data-label) " "; }
+  .sl-markdown-content .stack td:first-child { font-weight: 600; }
 }
 /* Large text on a small screen leaves room for the magnifier only. */
 @media (max-width: 20rem) {
