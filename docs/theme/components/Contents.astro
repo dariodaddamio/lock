@@ -1,0 +1,13 @@
+---
+const items = Astro.locals.starlightRoute.toc?.items.filter((item) => item.slug !== '_top') ?? [];
+---
+
+<ul class="contents-list">
+  {
+    items.map((item) => (
+      <li>
+        <a href={`#${item.slug}`}>{item.text}</a>
+      </li>
+    ))
+  }
+</ul>

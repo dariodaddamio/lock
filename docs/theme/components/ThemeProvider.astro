@@ -1,0 +1,12 @@
+{/* Inline and first, so that the page never flashes in the wrong theme. */}
+<script is:inline>
+  (() => {
+    const root = document.documentElement;
+    let theme = '';
+    try {
+      theme = localStorage.getItem('starlight-theme') || '';
+      if (sessionStorage.getItem('docs-pages') && matchMedia('(min-width: 45.0625rem)').matches) root.dataset.pages = 'hidden';
+    } catch {}
+    root.dataset.theme = theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  })();
+</script>

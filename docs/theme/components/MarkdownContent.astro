@@ -1,0 +1,15 @@
+---
+import '@astrojs/starlight/style/markdown.css';
+
+/** Keeps a short word with a hyphen, such as --hard, on one line. */
+const whole = (code: string) => code.replace(/[^\s<>]*-[^\s<>]*/g, (word) => (word.length > 24 ? word : `<span class="word">${word}</span>`));
+
+/** Each table gets a box that scrolls sideways on its own. A table without headings loses the empty row. */
+const html = (await Astro.slots.render('default'))
+  .replace(/<thead>\s*<tr>(?:\s*<th[^>]*>\s*<\/th>)+\s*<\/tr>\s*<\/thead>/g, '')
+  .replace(/<code>([^<]*-[^<]*)<\/code>/g, (_, code) => `<code>${whole(code)}</code>`)
+  .replaceAll('<table', '<div class="table"><table')
+  .replaceAll('</table>', '</table></div>');
+---
+
+<div class="sl-markdown-content" set:html={html} />
