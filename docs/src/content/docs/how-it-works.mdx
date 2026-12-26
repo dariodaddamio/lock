@@ -13,13 +13,13 @@ import Flow from 'docs-theme/Flow.astro';
     {
       title: 'Before an edit',
       text: 'Applies the edit to a copy in memory.',
-      time: '1 to 9 ms',
+      time: '1 to 8 ms',
       exit: { title: 'Refused', text: 'Nothing is written.' },
     },
     {
       title: 'Around a command',
       text: 'Compares locked text before and after.',
-      time: '27 to 204 ms',
+      time: '37 to 99 ms',
       exit: { title: 'Put back', text: 'The agent is told why.' },
     },
     {
@@ -104,20 +104,20 @@ The commit check does not guess who made a change. It asks for an approval for e
 
 ## What it costs
 
-Medians of 40 runs on GitHub's hosted machines, from the [benchmark of 17 December 2026](https://github.com/dariodaddamio/lock/actions/runs/50140426053). The three generated repositories hold 1, 30 and 300 locks.
+Medians of 40 runs on GitHub's hosted machines, from the [benchmark of version 0.4.0 on 25 December 2026](https://github.com/dariodaddamio/lock/actions/runs/51740731936). The three generated repositories hold 1, 30 and 300 locks.
 
 | Step | Files | Linux | macOS | Windows |
 | --- | ---: | ---: | ---: | ---: |
-| Before an edit | any | 1 ms | 5 to 8 ms | 8 to 9 ms |
-| Before a shell command | 10 | 27 ms | 100 ms | 204 ms |
-| | 1,000 | 78 ms | 233 ms | 509 ms |
-| | 10,000 | 522 ms | 1,160 ms | 3,369 ms |
-| After a shell command | 10 | 2 ms | 15 ms | 39 ms |
-| | 1,000 | 3 ms | 21 ms | 42 ms |
-| | 10,000 | 5 ms | 26 ms | 61 ms |
-| Before a commit | 10 | 9 ms | 104 ms | 206 ms |
-| | 1,000 | 12 ms | 97 ms | 229 ms |
-| | 10,000 | 39 ms | 155 ms | 438 ms |
+| Before an edit | any | 1 ms | 4 to 7 ms | 8 ms |
+| Before a shell command | 10 | 37 ms | 63 ms | 99 ms |
+| | 1,000 | 67 ms | 134 ms | 291 ms |
+| | 10,000 | 319 ms | 612 ms | 1,993 ms |
+| After a shell command | 10 | 3 ms | 12 ms | 30 ms |
+| | 1,000 | 4 ms | 15 ms | 32 ms |
+| | 10,000 | 8 ms | 26 ms | 50 ms |
+| Before a commit | 10 | 6 ms | 30 ms | 51 ms |
+| | 1,000 | 9 ms | 51 ms | 72 ms |
+| | 10,000 | 39 ms | 154 ms | 236 ms |
 
 The check before a command is slower in a large repository because it asks Git which files hold locks and then reads each of them. To see where the time goes on your machine, set `LOCK_TRACE=1`. To run the benchmark, build `lock` from a clone and run `python3 tests/bench.py target/release/lock`.
 
