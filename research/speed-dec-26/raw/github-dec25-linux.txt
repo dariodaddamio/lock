@@ -1,0 +1,15 @@
+lock binary: 1785 KB (linux), 40 runs per case
+Process start (`lock --version`): median 0.7 ms, p95 0.8 ms
+| Case | 10 files, 1 lock | 1,000 files, 30 locks | 10,000 files, 300 locks |
+| --- | --- | --- | --- |
+| Edit to a file without locks | 1 ms (p95 1) | 1 ms (p95 1) | 1 ms (p95 1) |
+| Edit outside a locked region | 1 ms (p95 1) | 1 ms (p95 1) | 1 ms (p95 1) |
+| Edit inside a locked region (refused) | 1 ms (p95 2) | 1 ms (p95 18) | 1 ms (p95 1) |
+| Before a shell command | 37 ms (p95 39) | 67 ms (p95 69) | 319 ms (p95 322) |
+| After a shell command | 3 ms (p95 4) | 4 ms (p95 4) | 8 ms (p95 8) |
+| Commit check | 6 ms (p95 6) | 9 ms (p95 10) | 39 ms (p95 42) |
+| Checks that read the history | Time |
+| --- | --- |
+| Commit check of an approved change, 5,000 used approvals | 405 ms (p95 429) |
+| CI check of 100 commits with an approved change each, 5,000 used approvals | 629 ms (p95 665) |
+| CI check of 2,000 commits without a locked change | 168 ms (p95 175) |

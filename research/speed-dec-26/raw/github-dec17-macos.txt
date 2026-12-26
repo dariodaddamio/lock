@@ -1,0 +1,10 @@
+lock binary: 1026 KB (darwin), 40 runs per case
+Process start (`lock --version`): median 5.5 ms, p95 9.6 ms
+| Case | 10 files, 1 lock | 1,000 files, 30 locks | 10,000 files, 300 locks |
+| --- | --- | --- | --- |
+| Edit to a file without locks | 6 ms (p95 9) | 8 ms (p95 11) | 5 ms (p95 8) |
+| Edit outside a locked region | 6 ms (p95 9) | 6 ms (p95 11) | 7 ms (p95 9) |
+| Edit inside a locked region (refused) | 6 ms (p95 10) | 6 ms (p95 9) | 5 ms (p95 7) |
+| Before a shell command | 100 ms (p95 119) | 233 ms (p95 285) | 1160 ms (p95 1318) |
+| After a shell command | 15 ms (p95 19) | 21 ms (p95 28) | 26 ms (p95 37) |
+| Commit check | 104 ms (p95 143) | 97 ms (p95 111) | 155 ms (p95 205) |

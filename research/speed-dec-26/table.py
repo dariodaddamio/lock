@@ -35,21 +35,34 @@ def change(old, new):
     return f"{(new / old - 1) * 100:+.0f}%"
 
 
-rows = read("single.csv")
-print("| Case | Repository | 0.3.6, ms | 0.4.0, ms | Change | Rounds 0.3.6 | Rounds 0.4.0 |\n| --- | --- | ---: | ---: | ---: | --- | --- |")
-for case, size in sorted(unique(rows, "case", "repository"), key=lambda pair: [row["case"] for row in rows].index(pair[0])):
-    old, new = (cells([row for row in rows if (row["case"], row["repository"], row["version"]) == (case, size, side)], "ms") for side in ("old", "new"))
-    print(f"| {case} | {size} | {old[1]} | {new[1]} | {change(old[0], new[0])} | {old[2]} | {new[2]} |")
+def pick(rows, **wanted):
+    return [row for row in rows if all(row[name] == value for name, value in wanted.items())]
 
-rows = read("together.csv")
-print("\n| Repository | Agents | Version | Calls | Blocked | Before a command, ms | Longest, ms | Rounds | After a command, ms |\n| --- | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: |")
-for size, agents, side in sorted(unique(rows, "repository", "agents", "version"), key=lambda key: (len(key[0]), int(key[1]), key[2] == "new")):
-    mine = [row for row in rows if (row["repository"], row["agents"], row["version"]) == (size, agents, side)]
-    blocked = [row for row in mine if row["blocked"] == "1"]
-    after = [float(row["ms_after"]) for row in mine if row["ms_after"]]
-    _, text, rounds = cells(mine, "ms_before")
-    print(f"| {size} | {agents} | {'0.4.0' if side == 'new' else '0.3.6'} | {len(mine)} | {len(blocked)} | {text} | "
-          f"{ms(max(float(row['ms_before']) for row in mine))} | {rounds} | {ms(statistics.median(after)) if after else ''} |")
-print("\nMessages:")
-for message in {row["message"][:300] for row in rows if row["message"]}:
-    print(sum(row["message"][:300] == message for row in rows), message)
+
+single, together = read("single.csv"), read("together.csv")
+main = ["| Case | Repository | 0.3.6, ms | 0.4.0, ms | Change |", "| --- | --- | ---: | ---: | ---: |"]
+rounds = ["| Case | Repository | 0.3.6, rounds 1 / 2 / 3, ms | 0.4.0, rounds 1 / 2 / 3, ms |", "| --- | --- | ---: | ---: |"]
+
+
+def line(case, size, sides, value):
+    old, new = (cells(side, value) for side in sides)
+    main.append(f"| {case} | {size} | {old[1]} | {new[1]} | {change(old[0], new[0])} |")
+    rounds.append(f"| {case} | {size} | {old[2]} | {new[2]} |")
+
+
+names = [case for case, in unique(single, "case")]
+for case, size in sorted(unique(single, "case", "repository"), key=lambda pair: names.index(pair[0])):
+    line(case, size, [pick(single, case=case, repository=size, version=side) for side in ("old", "new")], "ms")
+for size, in unique(together, "repository"):
+    for agents in "148":
+        sides = [pick(together, repository=size, agents=agents, version=side) for side in ("old", "new")]
+        who = f"{agents} agent{'' if agents == '1' else 's'} at once"
+        line(f"{who}: before a shell command", size, sides, "ms_before")
+        longest = [ms(max(float(row["ms_before"]) for row in side)) for side in sides]
+        main.append(f"| {who}: longest check | {size} | {longest[0]} | {longest[1]} | |")
+        blocked = [f"{len(pick(side, blocked='1'))} of {len(side)}" for side in sides]
+        main.append(f"| {who}: calls blocked | {size} | {blocked[0]} | {blocked[1]} | |")
+print("\n".join([*main, "", "Medians of each round:", "", *rounds]))
+late = [row for row in together if row["blocked"] == "0" and "could not synchronize" in row["message"]]
+print(f"\nChecks after a command that gave up with 'could not synchronize': {len(late)}, all in {sorted({row['version'] for row in late})}")
+assert all("could not synchronize" in row["message"] for row in pick(together, blocked="1"))
