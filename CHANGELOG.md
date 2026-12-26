@@ -4,8 +4,9 @@
 
 ### Faster on Windows
 
-- Checks take about 82 ms per shell command on Windows, down from 518 ms, in a repository with
-  992 files. Lock now reads Git's files itself instead of starting Git several times.
+- The checks around a shell command are 4 to 8 times faster on Windows than in 0.4.0. With 1,000
+  files they take 36 ms instead of 190 ms. Lock now reads Git's files itself instead of starting
+  Git several times.
 - On Windows, `lock install` lets Claude Code start Lock without Git Bash if Git ignores
   `.claude/settings.json`. For a shared settings file, run `lock install --no-shell`.
 - Lock can restore locked text even if a command breaks the repository, because it keeps a copy
