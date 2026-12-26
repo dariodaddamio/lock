@@ -4,6 +4,7 @@ description: Lock refuses or undoes a coding agent's changes to the parts of you
 ---
 
 import Flow from 'docs-theme/Flow.astro';
+import Film from '../../components/Film.astro';
 
 <Flow
   label="From an agent's edit to your answer"
@@ -15,6 +16,21 @@ import Flow from 'docs-theme/Flow.astro';
     { title: 'Approved', text: 'This one change goes in. The lock stays on.', main: true },
   ]}
 />
+
+<Film
+  src="/lock-demo.mp4"
+  still="/lock-demo.webp"
+  label="the film of Lock and one locked line"
+  alt="lock approve in a terminal. It shows the file src/pricing.ts, the lock pricing-copy, the old line in red, the new line in green, and the question whether to approve this change."
+>
+  <ol>
+    <li>The file `src/pricing.ts` holds one line between two lock markers: `export const tagline = "Pay for what you ship.";`</li>
+    <li>An agent tries to change the text to "Ship faster." Lock answers: "Lock stopped this edit because it changes locked text. Nothing was written."</li>
+    <li>You run `lock approve` in your own terminal. It shows the file, the lock, who asked, the old line and the new line. You type `y`, and Lock answers: "Approved."</li>
+    <li>The agent makes the same edit again. `git diff` shows that this one line changed, and `lock check` finds no locked change without an approval.</li>
+  </ol>
+  <p>The output is from Lock 0.4.0, recorded in a test repository. A script sent the agent's edit, as Claude Code sends it to Lock.</p>
+</Film>
 
 ## Why not only a rule?
 

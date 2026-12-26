@@ -91,7 +91,7 @@ allowed = hook("retry", "PreToolUse")
 assert allowed["exit"] == 0 and "deny" not in allowed["output"], allowed
 (REPO / FILE).write_text((REPO / FILE).read_text().replace(OLD, NEW))
 hook("after the edit", "PostToolUse")
-show("diff", "git", "diff", "-U1", FILE)
+show("diff", "git", "diff", "-U1")
 show("changed", "git", "status", "--short", "-uall")
 run("git", "add", "-A")
 show("check", "lock", "check", "--staged")

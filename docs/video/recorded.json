@@ -1,0 +1,108 @@
+[
+  {
+    "step": "version",
+    "command": "lock --version",
+    "exit": 0,
+    "output": "lock 0.4.0\n",
+    "errors": ""
+  },
+  {
+    "step": "file",
+    "command": "cat src/pricing.ts",
+    "exit": 0,
+    "output": "/* LOCKED: pricing-copy START */\nexport const tagline = \"Pay for what you ship.\";\n/* LOCKED: pricing-copy END */\n",
+    "errors": ""
+  },
+  {
+    "step": "refused",
+    "command": "lock hook claude",
+    "input": {
+      "session_id": "film",
+      "cwd": "/work/shop",
+      "permission_mode": "auto",
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/work/shop/src/pricing.ts",
+        "old_string": "Pay for what you ship.",
+        "new_string": "Ship faster."
+      }
+    },
+    "exit": 0,
+    "output": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Lock stopped this edit because it changes locked text. Nothing was written.\\n\\n  File         src/pricing.ts\\n  Lock         \\\"pricing-copy\\\", lines 1-3\\n  Change       1 line changed\\n               - export const tagline = \\\"Pay for what you ship.\\\";\\n               + export const tagline = \\\"Ship faster.\\\";\\n  Asked by     Claude Code, Edit tool\\n  If approved  this exact new text is allowed once. The lock stays on.\\n\\nTo approve it, run `lock approve pricing-copy` in your own terminal.\\n\\nAgent: ask the user to approve it as above, then retry the same edit. Do not work around the lock.\"}}\n",
+    "errors": ""
+  },
+  {
+    "step": "unchanged",
+    "command": "git status --short",
+    "exit": 0,
+    "output": "",
+    "errors": ""
+  },
+  {
+    "step": "approve",
+    "command": "lock approve",
+    "typed": "y",
+    "exit": 0,
+    "output": "Lock: 1 change waits for your approval\n   1  src/pricing.ts  \"pricing-copy\"  Claude Code, Edit tool\n\n---- Change 1 of 1 -----------------------------------------\n  File         src/pricing.ts\n  Lock         \"pricing-copy\", lines 1-3\n  Change       1 line changed\n  Asked by     Claude Code, Edit tool, just now\n\n     /* LOCKED: pricing-copy START */\u001b[m\n    \u001b[31m-export const tagline = \"Pay for what you ship.\";\u001b[m\n    \u001b[32m+\u001b[m\u001b[32mexport const tagline = \"Ship faster.\";\u001b[m\n     /* LOCKED: pricing-copy END */\u001b[m\n\n  If approved  this exact new text is allowed once. The lock stays on.\n\nApprove this change?  [y] yes   [n] skip   [q] quit\n> y\nApproved. The record is in .locks/approvals/.\n\nDone: 1 approved, 0 skipped.\n  Next: commit the change together with its new approval record in .locks/approvals/.\n  Then tell the agent to retry the same edit or command.\n"
+  },
+  {
+    "step": "retry",
+    "command": "lock hook claude",
+    "input": {
+      "session_id": "film",
+      "cwd": "/work/shop",
+      "permission_mode": "auto",
+      "hook_event_name": "PreToolUse",
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/work/shop/src/pricing.ts",
+        "old_string": "Pay for what you ship.",
+        "new_string": "Ship faster."
+      }
+    },
+    "exit": 0,
+    "output": "",
+    "errors": ""
+  },
+  {
+    "step": "after the edit",
+    "command": "lock hook claude",
+    "input": {
+      "session_id": "film",
+      "cwd": "/work/shop",
+      "permission_mode": "auto",
+      "hook_event_name": "PostToolUse",
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/work/shop/src/pricing.ts",
+        "old_string": "Pay for what you ship.",
+        "new_string": "Ship faster."
+      }
+    },
+    "exit": 0,
+    "output": "",
+    "errors": ""
+  },
+  {
+    "step": "diff",
+    "command": "git diff -U1",
+    "exit": 0,
+    "output": "diff --git a/src/pricing.ts b/src/pricing.ts\nindex 4f9a4fa..afba020 100644\n--- a/src/pricing.ts\n+++ b/src/pricing.ts\n@@ -1,3 +1,3 @@\n /* LOCKED: pricing-copy START */\n-export const tagline = \"Pay for what you ship.\";\n+export const tagline = \"Ship faster.\";\n /* LOCKED: pricing-copy END */\n",
+    "errors": ""
+  },
+  {
+    "step": "changed",
+    "command": "git status --short -uall",
+    "exit": 0,
+    "output": " M src/pricing.ts\n?? .locks/approvals/pricing-copy.e2a33e.d39d2c9fc41e.update-lock-to-read.json\n",
+    "errors": ""
+  },
+  {
+    "step": "check",
+    "command": "lock check --staged",
+    "exit": 0,
+    "output": "lock: no locked text changed since HEAD without an approval.\n",
+    "errors": ""
+  }
+]

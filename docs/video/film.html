@@ -12,8 +12,8 @@
   .scene { position: absolute; inset: 0; padding: 56px 80px; }
   h1 { margin: 0; font: 600 40px/48px Inter; letter-spacing: -0.02em; }
   .view { position: absolute; inset: 136px 80px 40px; overflow: hidden; }
-  pre { margin: 0; font: 400 27px/38px "IBM Plex Mono"; }
-  .line { min-height: 38px; }
+  pre { margin: 0; font: 400 27px/1.4075 "IBM Plex Mono"; }
+  .line { min-height: 1.4075em; }
   .soft { color: var(--soft); }
   .command { font-weight: 600; }
   .added { color: var(--added); }
@@ -34,6 +34,7 @@
       const view = make('div', 'view');
       const pre = make('pre');
       box.append(make('h1', '', scene.caption), view);
+      if (scene.size) pre.style.fontSize = `${scene.size}px`;
       view.append(pre);
       const lines = scene.lines.map(({ text = '', parts, kind, at = 0, typed }) => {
         const line = make('div', `line ${kind ?? ''}`);
