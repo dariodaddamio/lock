@@ -7,7 +7,7 @@
 //!   lock approve [<id>|<path>...] [--reason <text>] [--base <ref>]
 //!                                             review and approve changes (terminal only)
 //!   lock list                                 print every lock in the working tree
-//!   lock install [--git] [--claude] [--codex] [--cursor]
+//!   lock install [--git] [--claude] [--codex] [--cursor] [--no-shell]
 //!                                             register the hooks in this clone
 //!   lock uninstall                            remove them (terminal only)
 //!   lock doctor                               check that the guard works (read-only)
@@ -16,6 +16,7 @@
 mod approve;
 mod ask;
 mod card;
+mod direct;
 mod doctor;
 mod guard;
 mod head;
@@ -41,8 +42,10 @@ const USAGE: &str = "lock prevents coding agents from being able to change parts
 Usage: lock <command>
 
 Commands:
-  install [--git] [--claude] [--codex] [--cursor]
-                Add the agent hooks and the commit check to this clone
+  install [--git] [--claude] [--codex] [--cursor] [--no-shell]
+                Add the agent hooks and the commit check to this clone. With --no-shell,
+                Claude Code starts lock without Git Bash, which is faster on Windows. Use it
+                when everyone who shares the hook file has Claude Code 2.1.295 or later
   approve [<id> or <path>...] [--reason <text>] [--base <ref>]
                 Review the changes that lock blocked, and approve the ones you want.
                 With --base, review the changes that were committed since that ref
@@ -58,7 +61,7 @@ Commands:
                 The agent hook, which the agent runs with one tool call on stdin
 
 Start with `lock install` in the root of a repository.
-Documentation: https://dariodaddamio.github.io/lock/";
+Documentation: https://lock.dariodaddamio.com/";
 
 fn root() -> Result<PathBuf, String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
@@ -227,7 +230,7 @@ fn hook_run(host: hook::Host) -> Result<i32, String> {
                 "{}",
                 hook::format_message(host, "deny", "lock panicked while checking this tool call")
             );
-            Ok(2)
+            Ok(hook::failure_code(host))
         }
     }
 }

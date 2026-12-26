@@ -41,9 +41,10 @@ fn launcher(name: &str) -> bool {
 /// The agent process that started this hook, as `{"pid", "started", "name"}`.
 pub fn current() -> Option<Value> {
     let mut pid = std::process::id();
+    let mut processes = sys::Processes::default();
     for _ in 0..DEPTH {
-        let (parent, _) = sys::parent_and_name(pid)?;
-        let (_, name) = sys::parent_and_name(parent)?;
+        let (parent, _) = processes.parent_and_name(pid)?;
+        let (_, name) = processes.parent_and_name(parent)?;
         if !launcher(&name) {
             return Some(json!({ "pid": parent, "started": sys::started(parent)?, "name": name }));
         }
@@ -61,6 +62,7 @@ pub fn alive(owner: &Value) -> Option<bool> {
 
 #[cfg(windows)]
 mod sys {
+    use std::collections::HashMap;
     use std::ffi::c_void;
 
     type Handle = *mut c_void;
@@ -95,6 +97,12 @@ mod sys {
         fn Process32NextW(snapshot: Handle, entry: *mut Entry) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        fn QueryFullProcessImageNameW(
+            process: Handle,
+            form: u32,
+            name: *mut u16,
+            length: *mut u32,
+        ) -> i32;
         fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
         fn GetProcessTimes(
             process: Handle,
@@ -105,8 +113,63 @@ mod sys {
         ) -> i32;
     }
 
-    /// The parent of `pid` and the name of `pid`'s program.
-    pub fn parent_and_name(pid: u32) -> Option<(u32, String)> {
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            process: Handle,
+            class: u32,
+            into: *mut c_void,
+            length: u32,
+            needed: *mut u32,
+        ) -> i32;
+    }
+
+    /// Asks each process for its parent. Only when one does not answer lock has Windows list
+    /// all of them, once: that takes a hundred times as long.
+    #[derive(Default)]
+    pub struct Processes(Option<HashMap<u32, (u32, String)>>);
+
+    impl Processes {
+        /// The parent of `pid` and the name of `pid`'s program.
+        pub fn parent_and_name(&mut self, pid: u32) -> Option<(u32, String)> {
+            if let Some(found) = asked(pid) {
+                return Some(found);
+            }
+            if self.0.is_none() {
+                self.0 = listed();
+            }
+            self.0.as_ref()?.get(&pid).cloned()
+        }
+    }
+
+    pub(super) fn asked(pid: u32) -> Option<(u32, String)> {
+        // SAFETY: the handle is checked and closed. `basic` has the size and alignment of
+        // PROCESS_BASIC_INFORMATION, six fields as large as a pointer, of which the last is the
+        // parent. `length` says how many letters fit into `name`.
+        unsafe {
+            let process = OpenProcess(QUERY_LIMITED, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let mut code = 0u32;
+            let mut basic = [0usize; 6];
+            let size = std::mem::size_of_val(&basic) as u32;
+            let mut name = [0u16; 1024];
+            let mut length = name.len() as u32;
+            let known = GetExitCodeProcess(process, &mut code) != 0
+                && code == STILL_ACTIVE
+                && NtQueryInformationProcess(process, 0, basic.as_mut_ptr().cast(), size, &mut 0)
+                    == 0
+                && QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut length) != 0;
+            CloseHandle(process);
+            let path = String::from_utf16_lossy(name.get(..length as usize)?);
+            let name = path.rsplit('\\').next()?;
+            (known && !name.is_empty()).then(|| (basic[5] as u32, name.to_string()))
+        }
+    }
+
+    /// Every process that runs, with its parent and the name of its program.
+    pub(super) fn listed() -> Option<HashMap<u32, (u32, String)>> {
         // SAFETY: the snapshot handle is checked and closed; `entry` is a properly
         // sized, initialized struct that the calls only write into.
         unsafe {
@@ -116,18 +179,16 @@ mod sys {
             }
             let mut entry: Entry = std::mem::zeroed();
             entry.size = std::mem::size_of::<Entry>() as u32;
-            let mut found = None;
+            let mut found = HashMap::new();
             let mut more = Process32FirstW(snapshot, &mut entry) != 0;
             while more {
-                if entry.pid == pid {
-                    let len = entry.exe.iter().position(|&c| c == 0).unwrap_or(260);
-                    found = Some((entry.parent, String::from_utf16_lossy(&entry.exe[..len])));
-                    break;
-                }
+                let len = entry.exe.iter().position(|&c| c == 0).unwrap_or(260);
+                let name = String::from_utf16_lossy(&entry.exe[..len]);
+                found.entry(entry.pid).or_insert((entry.parent, name));
                 more = Process32NextW(snapshot, &mut entry) != 0;
             }
             CloseHandle(snapshot);
-            found
+            Some(found)
         }
     }
 
@@ -165,13 +226,19 @@ mod sys {
         (output.status.success() && !text.is_empty()).then_some(text)
     }
 
-    pub fn parent_and_name(pid: u32) -> Option<(u32, String)> {
-        let parent = if pid == std::process::id() {
-            std::os::unix::process::parent_id()
-        } else {
-            ps(pid, "ppid")?.parse().ok()?
-        };
-        Some((parent, ps(pid, "comm")?))
+    /// Has nothing to keep here. The empty field lets `default` make it, as on Windows.
+    #[derive(Default)]
+    pub struct Processes(());
+
+    impl Processes {
+        pub fn parent_and_name(&mut self, pid: u32) -> Option<(u32, String)> {
+            let parent = if pid == std::process::id() {
+                std::os::unix::process::parent_id()
+            } else {
+                ps(pid, "ppid")?.parse().ok()?
+            };
+            Some((parent, ps(pid, "comm")?))
+        }
     }
 
     pub fn started(pid: u32) -> Option<String> {
@@ -208,6 +275,19 @@ mod tests {
         assert_eq!(alive(&gone), Some(false));
         let reused = json!({ "pid": me, "started": "1" });
         assert_eq!(alive(&reused), Some(false));
+    }
+
+    /// Why: lock asks each process for its parent, and the answer has to be the one that the
+    /// list of all processes gives.
+    #[cfg(windows)]
+    #[test]
+    fn a_process_that_is_asked_names_the_same_parent_as_the_list() {
+        let all = sys::listed().expect("processes");
+        let me = std::process::id();
+        let (parent, name) = sys::asked(me).expect("this process");
+        assert_eq!(all.get(&me), Some(&(parent, name)));
+        assert_eq!(sys::asked(parent), all.get(&parent).cloned());
+        assert_eq!(sys::asked(3), None, "no process has an odd id");
     }
 
     #[test]

@@ -8,13 +8,17 @@
 //! PowerShell that part is a comment, from `<#` to `#>`, so there a missing lock gives only
 //! the error of PowerShell. A POSIX shell runs the words between the
 //! backticks as a command, which is only a comment and gives nothing.
+//!
+//! Claude Code starts Git Bash for a command on Windows, which takes longer than the check. It
+//! can also start lock itself, see `no_shell_hook`. Codex and Cursor cannot.
 
 use crate::paths::slash;
 use crate::regions::hash;
-use crate::repo::{git_text, read_disk};
+use crate::repo::{git, git_text, read_disk};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// The hook files that `lock install` writes for each agent, as the agent's name and
 /// the path from the repository root.
@@ -41,6 +45,36 @@ fn hook_command(host: &str, event: &str) -> String {
     format!(
         "command -v lock >/dev/null 2>&1 || {{ echo 'lock is not installed, so edits are blocked. Install it: {HOME}' >&2; exit 2; }}; lock hook {host}"
     )
+}
+
+/// The first Claude Code that blocks a call when a hook with `onFailure` cannot start.
+const BLOCKS_ON_FAILURE: [u64; 3] = [2, 1, 295];
+
+/// The hook for Claude Code without a shell. When lock is missing, Claude Code itself blocks
+/// the call. A version before 2.1.295 lets the call through, and one before 2.1.139 starts lock
+/// without the arguments, so this form is only for files that no older version reads.
+fn no_shell_hook() -> Value {
+    json!({ "type": "command", "command": "lock", "args": ["hook", "claude"], "onFailure": "block" })
+}
+
+/// The version in what `claude --version` prints, such as `2.1.358 (Claude Code)`.
+fn version_in(text: &str) -> Option<[u64; 3]> {
+    let mut numbers = text.split_whitespace().next()?.split('.');
+    let mut number = || numbers.next()?.parse().ok();
+    let version = [number()?, number()?, number()?];
+    numbers.next().is_none().then_some(version)
+}
+
+/// Whether the Claude Code on this computer blocks a call when lock is missing. `None` when it
+/// does not say its version.
+pub(crate) fn blocks_on_failure() -> Option<bool> {
+    // npm installs a script instead of a program.
+    let said = ["claude", "claude.cmd"].into_iter().find_map(|name| {
+        let mut command = Command::new(name);
+        let output = command.arg("--version").stdin(Stdio::null()).output();
+        output.ok().filter(|output| output.status.success())
+    })?;
+    Some(version_in(&String::from_utf8_lossy(&said.stdout))? >= BLOCKS_ON_FAILURE)
 }
 
 fn read_json(path: &Path) -> Result<Value, String> {
@@ -90,6 +124,7 @@ pub(crate) fn runs_lock(entry: &Value, host: &str, event: &str) -> bool {
                 "timeout" => value.as_u64().is_some_and(|seconds| seconds >= 60),
                 "matcher" => matches!(value.as_str(), Some("" | "*")),
                 "failClosed" => value.is_boolean(),
+                "onFailure" => value == "block",
                 other => more.contains(&other),
             })
         })
@@ -97,19 +132,50 @@ pub(crate) fn runs_lock(entry: &Value, host: &str, event: &str) -> bool {
     if host == "cursor" {
         return entry.get("command").is_some() && fits(entry, &[]);
     }
+    let runs = |hook: &Value| {
+        let mut hook = hook.clone();
+        let more = hook.as_object_mut().map(|hook| {
+            let timeout = hook.remove("timeout");
+            hook.remove("statusMessage");
+            timeout
+        });
+        let slow = more
+            .flatten()
+            .is_none_or(|limit| limit.as_u64() >= Some(60));
+        host == "claude" && slow && hook == no_shell_hook()
+    };
     fits(entry, &["hooks"])
         && entry
             .get("hooks")
             .and_then(Value::as_array)
             .is_some_and(|hooks| {
-                hooks
-                    .iter()
-                    .any(|hook| hook.get("command").is_some() && fits(hook, &["statusMessage"]))
+                hooks.iter().any(|hook| {
+                    hook.get("command").is_some() && fits(hook, &["statusMessage"]) || runs(hook)
+                })
             })
 }
 
 pub(crate) fn mentions_lock(entries: &Value) -> bool {
-    entries.to_string().contains("lock hook")
+    entries.to_string().contains("lock hook") || has_no_shell_hook(entries)
+}
+
+/// Whether lock is started without a shell somewhere in here.
+pub(crate) fn has_no_shell_hook(entries: &Value) -> bool {
+    match entries {
+        Value::Array(items) => items.iter().any(has_no_shell_hook),
+        Value::Object(map) => {
+            let is_lock = |command: &str| {
+                let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+                matches!(name, "lock" | "lock.exe")
+            };
+            map.get("command")
+                .and_then(Value::as_str)
+                .is_some_and(is_lock)
+                && map.get("args").and_then(|args| args.get(0)) == Some(&json!("hook"))
+                || map.values().any(has_no_shell_hook)
+        }
+        _ => false,
+    }
 }
 
 /// Claude Code and Codex read the same hook shape. Each entry is an event and a
@@ -119,6 +185,7 @@ fn agent_hooks(
     file: &str,
     entries: &[(&str, Option<&str>)],
     host: &str,
+    no_shell: bool,
 ) -> Result<String, String> {
     let path = root.join(file);
     let mut settings = read_json(&path)?;
@@ -130,14 +197,20 @@ fn agent_hooks(
             .or_insert(json!([]))
             .as_array_mut()
             .ok_or_else(|| format!("{event} must be a list"))?;
-        let mut entry =
-            json!({ "hooks": [{ "type": "command", "command": hook_command(host, event) }] });
+        let hook = match no_shell {
+            true => no_shell_hook(),
+            false => json!({ "type": "command", "command": hook_command(host, event) }),
+        };
+        let mut entry = json!({ "hooks": [hook] });
         if let Some(matcher) = matcher {
             entry["matcher"] = json!(matcher);
         }
         // An entry from an older lock is brought up to date in place.
         match list.iter_mut().find(|existing| mentions_lock(existing)) {
             Some(existing) if *existing == entry => {}
+            // Someone chose this form for everyone who has the file.
+            Some(existing)
+                if host == "claude" && *existing == json!({ "hooks": [no_shell_hook()] }) => {}
             Some(existing) => {
                 *existing = entry;
                 changed = true;
@@ -157,7 +230,7 @@ fn agent_hooks(
 
 /// Every tool goes through the hook: edits are checked before they run, and any other
 /// tool that can write, such as a shell or an MCP tool, is checked by what it changed.
-fn agent(root: &Path, host: &str) -> Result<String, String> {
+fn agent(root: &Path, host: &str, no_shell: bool) -> Result<String, String> {
     let (host, file) = [
         ("claude", ".claude/settings.json"),
         ("codex", ".codex/hooks.json"),
@@ -179,7 +252,28 @@ fn agent(root: &Path, host: &str) -> Result<String, String> {
     } else {
         &[("PreToolUse", None), ("PostToolUse", None), ("Stop", None)]
     };
-    agent_hooks(root, file, events, host)
+    agent_hooks(root, file, events, host, no_shell)
+}
+
+/// Whether Claude Code should start lock without a shell. Only Windows gains from it. `asked`
+/// is the flag `--no-shell`, with which a person says that everyone who has the file uses a
+/// version that blocks when lock is missing. Without it, only a file that git ignores counts:
+/// nobody else gets that one.
+fn wants_no_shell(root: &Path, asked: bool) -> Result<bool, String> {
+    if !cfg!(windows) && !asked {
+        return Ok(false);
+    }
+    let [(_, file), ..] = AGENT_FILES;
+    let private = || git(root, &["check-ignore", "-q", "--", file]).is_ok();
+    match (asked, asked || private()) {
+        (_, false) => Ok(false),
+        (false, true) => Ok(blocks_on_failure() == Some(true)),
+        (true, _) => match blocks_on_failure() {
+            Some(true) => Ok(true),
+            Some(false) => Err("--no-shell needs Claude Code 2.1.295 or later: an older one runs commands and edits unchecked when lock is missing. Update it with `claude update`".into()),
+            None => Err("--no-shell needs Claude Code 2.1.295 or later, and `claude --version` does not say which one is installed".into()),
+        },
+    }
 }
 
 fn cursor_command() -> String {
@@ -621,21 +715,23 @@ pub fn run(flags: &[String]) -> Result<i32, String> {
         return Ok(0);
     };
     let root = Path::new(&root);
-    let all = flags.is_empty();
+    let asked = flags.iter().any(|flag| flag == "--no-shell");
+    let all = flags.iter().all(|flag| flag == "--no-shell");
     let wants = |flag: &str| all || flags.iter().any(|f| f == flag);
-    type Step = fn(&Path) -> Result<String, String>;
+    let no_shell = wants("--claude") && wants_no_shell(root, asked)?;
+    type Step = Box<dyn Fn(&Path) -> Result<String, String>>;
     let mut steps: Vec<Step> = Vec::new();
     if wants("--git") {
-        steps.push(ensure_git_hook);
+        steps.push(Box::new(ensure_git_hook));
     }
     if wants("--claude") {
-        steps.push(|root| agent(root, "claude"));
+        steps.push(Box::new(move |root| agent(root, "claude", no_shell)));
     }
     if wants("--codex") {
-        steps.push(|root| agent(root, "codex"));
+        steps.push(Box::new(|root| agent(root, "codex", false)));
     }
     if wants("--cursor") {
-        steps.push(cursor);
+        steps.push(Box::new(cursor));
     }
     for step in steps {
         println!("lock: {}", step(root)?);

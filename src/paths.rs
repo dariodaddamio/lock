@@ -1,6 +1,20 @@
 //! Turning the paths that agents send into repository-relative paths.
 
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+/// Reads a file that a command may have changed. A command can put a pipe or a device where a
+/// file was. Reading that never ends, and a check that never ends puts nothing back. So such
+/// a thing counts as no file.
+pub fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    let path = path.as_ref();
+    let found = fs::metadata(path)?;
+    if !found.is_file() && !found.is_dir() {
+        return Err(ErrorKind::NotFound.into());
+    }
+    fs::read(path)
+}
 
 /// A path with forward slashes. Only Windows separates folders with a backslash; elsewhere
 /// it is a part of a name.

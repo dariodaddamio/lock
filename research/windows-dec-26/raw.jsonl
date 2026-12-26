@@ -1,0 +1,560 @@
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 639.7, "after": 88.2, "stop": 18.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 267.8, "after": 69.5, "stop": 22.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 223.9, "after": 62.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 971.2, "after": 168.3}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 460.1, "after": 82.0}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 808.0, "after": 109.0}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 928.8, "after": 129.6, "stop": 30.0}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 385.6, "after": 128.5, "stop": 30.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 405.8, "after": 89.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 706.3, "after": 143.7}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 368.6, "after": 85.2}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 1069.5, "after": 208.5}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 1089.0, "after": 102.2, "stop": 22.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 257.9, "after": 66.3, "stop": 23.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 461.6, "after": 72.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 1233.7, "after": 203.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 351.9, "after": 82.2}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 846.9, "after": 104.2}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 812.6, "after": 183.3, "stop": 27.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 235.8, "after": 75.8, "stop": 26.6}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 234.7, "after": 74.8, "stop": 22.5}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 577.9, "after": 115.1, "stop": 19.4}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 207.2, "after": 67.2}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 655.8, "after": 130.7}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 616.9, "after": 94.6}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 215.5, "after": 76.5}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 538.6, "after": 120.9, "stop": 19.0}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 268.0, "after": 70.5, "stop": 19.8}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 527.0, "after": 84.6}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 220.7, "after": 68.7}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 226.3, "after": 72.6}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 591.3, "after": 91.3}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 221.4, "after": 92.4, "stop": 21.8}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 651.3, "after": 109.0, "stop": 18.8}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 551.2, "after": 100.5}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 260.1, "after": 73.2}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 213.1, "after": 77.7}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 615.3, "after": 96.0}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 640.1, "after": 100.4, "stop": 21.1}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 191.3, "after": 76.3, "stop": 22.4}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 876.9, "after": 91.5, "stop": 19.7}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 304.3, "after": 74.2, "stop": 27.4}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 617.0, "after": 87.5}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 265.9, "after": 81.7}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 217.4, "after": 52.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 682.1, "after": 97.2}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 615.7, "after": 87.7, "stop": 19.6}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 232.6, "after": 86.4, "stop": 40.2}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 1150.1, "after": 95.6}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 236.7, "after": 67.0}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 220.8, "after": 60.7}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 652.1, "after": 86.6}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 639.7, "after": 95.6, "stop": 16.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 210.6, "after": 69.3, "stop": 21.6}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 576.0, "after": 103.5}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 403.1, "after": 89.7}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 262.1, "after": 60.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 594.5, "after": 93.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 612.8, "after": 85.2, "stop": 16.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 198.0, "after": 65.5, "stop": 20.6}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 206.2, "after": 73.0, "stop": 20.9}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 545.8, "after": 98.1, "stop": 19.9}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 602.7, "after": 99.6}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 255.3, "after": 74.5}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 222.2, "after": 64.5}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 502.2, "after": 95.0}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 203.7, "after": 67.5, "stop": 20.3}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 519.8, "after": 91.6, "stop": 17.5}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 548.7, "after": 107.7}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 194.0, "after": 79.1}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 189.6, "after": 60.8}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 534.2, "after": 89.7}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 548.0, "after": 101.5, "stop": 19.9}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 184.0, "after": 66.5, "stop": 21.1}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 194.6, "after": 73.4}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 549.0, "after": 94.6}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 522.9, "after": 97.4}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 183.6, "after": 70.8}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 187.8, "after": 64.5, "stop": 17.1}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 480.9, "after": 97.4, "stop": 18.7}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 552.1, "after": 91.6, "stop": 20.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 221.2, "after": 62.1, "stop": 18.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 604.8, "after": 84.3}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 223.7, "after": 69.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 569.1, "after": 81.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 189.9, "after": 66.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 209.5, "after": 63.8, "stop": 21.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 588.5, "after": 87.5, "stop": 18.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 203.1, "after": 60.2}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 583.9, "after": 86.3}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 593.0, "after": 107.3}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 238.2, "after": 75.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 239.3, "after": 59.3, "stop": 19.0}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 590.3, "after": 85.5, "stop": 18.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 621.5, "after": 88.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 240.5, "after": 61.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 624.5, "after": 97.2}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 208.0, "after": 62.6}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 597.5, "after": 98.1, "stop": 25.7}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 205.5, "after": 73.3, "stop": 24.5}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 205.3, "after": 64.3, "stop": 20.3}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 559.2, "after": 117.7, "stop": 18.7}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 235.3, "after": 75.2}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 551.3, "after": 102.3}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 540.8, "after": 107.5}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 214.5, "after": 100.3}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 215.1, "after": 68.8, "stop": 18.9}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 540.7, "after": 118.0, "stop": 19.3}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 531.9, "after": 88.4}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 202.7, "after": 71.7}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 524.5, "after": 95.2}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 220.0, "after": 115.8}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 282.4, "after": 90.1, "stop": 22.1}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 536.0, "after": 101.8, "stop": 19.5}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 214.6, "after": 81.1}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 543.6, "after": 92.1}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 1081.2, "after": 96.1}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 208.1, "after": 65.9}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 522.7, "after": 93.7, "stop": 18.5}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 198.4, "after": 63.8, "stop": 21.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 752.9, "after": 82.2, "stop": 19.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 228.2, "after": 52.5, "stop": 18.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 579.5, "after": 94.7}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 202.8, "after": 56.5}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 591.1, "after": 84.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 210.6, "after": 58.5}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 225.6, "after": 68.2, "stop": 22.5}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 628.4, "after": 86.7, "stop": 17.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 616.2, "after": 72.2}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 225.3, "after": 71.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 670.2, "after": 92.8}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 203.8, "after": 66.3}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 221.1, "after": 49.7, "stop": 17.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 572.5, "after": 77.9, "stop": 15.3}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 222.1, "after": 68.0}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 583.9, "after": 89.6}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 564.4, "after": 83.1}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 206.1, "after": 61.9}
+{"repository": "A, 1,444 files", "agents": 1, "build": "0.4.0", "before": 617.8, "after": 88.6, "stop": 19.6}
+{"repository": "A, 1,444 files", "agents": 1, "build": "new", "before": 215.6, "after": 67.1, "stop": 21.7}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 499.0, "after": 83.6, "stop": 15.8}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 186.0, "after": 69.5, "stop": 20.8}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 186.5, "after": 57.8}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 514.6, "after": 85.3}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 532.6, "after": 106.2}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 180.6, "after": 75.8}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 524.3, "after": 99.2, "stop": 18.1}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 190.2, "after": 82.8, "stop": 22.6}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 214.8, "after": 71.0}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 561.4, "after": 90.2}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 502.5, "after": 98.5}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 199.8, "after": 71.8}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 205.1, "after": 83.2, "stop": 21.4}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 556.9, "after": 101.9, "stop": 15.9}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 721.1, "after": 106.6}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 195.4, "after": 71.8}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 527.2, "after": 86.9}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 187.4, "after": 64.3}
+{"repository": "B, 992 files", "agents": 1, "build": "new", "before": 203.1, "after": 73.5, "stop": 20.6}
+{"repository": "B, 992 files", "agents": 1, "build": "0.4.0", "before": 642.8, "after": 103.4, "stop": 22.0}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 656.8, "after": 85.9, "stop": 82.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 650.8, "after": 125.7, "stop": 33.8}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 737.0, "after": 211.1, "stop": 63.7}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 643.5, "after": 232.8, "stop": 26.6}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1485.0, "after": 222.9, "stop": 72.0}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1387.5, "after": 136.8, "stop": 225.2}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1428.3, "after": 305.5, "stop": 100.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1653.5, "after": 236.8, "stop": 19.5}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 964.2, "after": 286.8}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1262.0, "after": 128.1}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1329.3, "after": 89.0}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1250.2, "after": 84.2}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 696.0, "after": 114.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 753.1, "after": 168.2}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 743.8, "after": 164.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 789.4, "after": 64.6}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 438.1, "after": 83.9}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 312.7, "after": 127.6}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 442.8, "after": 92.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 369.1, "after": 114.0}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1059.3, "after": 286.7}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1404.7, "after": 128.7}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1380.5, "after": 119.2}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1555.2, "after": 112.1}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1091.6, "after": 113.5, "stop": 143.1}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1072.1, "after": 127.5, "stop": 227.9}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1081.0, "after": 222.3, "stop": 105.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1332.2, "after": 175.3, "stop": 25.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 444.2, "after": 183.4, "stop": 45.0}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 400.3, "after": 142.0, "stop": 186.6}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 473.1, "after": 90.6, "stop": 27.6}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 430.9, "after": 135.3, "stop": 22.2}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1104.2, "after": 180.5}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1387.9, "after": 125.8}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1364.2, "after": 92.9}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1493.2, "after": 99.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 475.4, "after": 125.6}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 451.5, "after": 87.1}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 446.3, "after": 160.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 519.5, "after": 78.6}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 390.3, "after": 94.9, "stop": 51.3}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 547.0, "after": 78.8, "stop": 123.3}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 315.3, "after": 125.6, "stop": 72.6}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 424.3, "after": 143.9, "stop": 45.1}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1122.4, "after": 127.0, "stop": 146.8}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1105.7, "after": 138.2, "stop": 179.2}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1288.9, "after": 124.7, "stop": 97.0}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1484.2, "after": 166.8, "stop": 45.8}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 963.9, "after": 153.7}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1060.3, "after": 115.5}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1087.6, "after": 98.7}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1070.0, "after": 172.1}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 377.4, "after": 117.2}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 339.3, "after": 126.4}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 285.4, "after": 152.5}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 416.3, "after": 76.2}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 363.0, "after": 97.3}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 371.0, "after": 220.9}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 345.7, "after": 211.2}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 375.2, "after": 181.7}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 835.7, "after": 333.0}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1319.5, "after": 133.4}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1171.9, "after": 210.8}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1222.6, "after": 261.3}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 430.1, "after": 132.9, "stop": 47.0}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 439.8, "after": 121.7, "stop": 183.9}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 440.8, "after": 228.1, "stop": 26.3}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 563.3, "after": 76.5, "stop": 24.2}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1087.1, "after": 136.2, "stop": 106.2}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1327.4, "after": 98.5, "stop": 131.9}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1266.3, "after": 181.4, "stop": 26.3}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1394.3, "after": 221.7, "stop": 20.4}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 423.1, "after": 94.3}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 408.7, "after": 107.7}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 579.5, "after": 97.8}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 567.5, "after": 72.1}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 981.1, "after": 160.3}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1030.3, "after": 232.8}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1102.6, "after": 250.8}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1270.7, "after": 105.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1026.7, "after": 277.5, "stop": 35.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1309.7, "after": 118.1, "stop": 70.5}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1368.2, "after": 159.6, "stop": 227.2}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1500.9, "after": 140.0, "stop": 21.1}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 512.2, "after": 84.9, "stop": 49.6}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 492.5, "after": 98.7, "stop": 61.0}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 632.7, "after": 99.2, "stop": 30.8}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 602.7, "after": 65.8, "stop": 22.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1297.6, "after": 133.7}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1379.5, "after": 96.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1218.8, "after": 94.7}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1235.5, "after": 175.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 425.5, "after": 112.8}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 414.3, "after": 67.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 409.8, "after": 215.8}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 385.8, "after": 95.1}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1007.1, "after": 214.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1364.0, "after": 107.5}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1253.1, "after": 97.1}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1386.5, "after": 94.7}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 476.4, "after": 81.2}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 513.6, "after": 67.9}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 504.4, "after": 94.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 433.5, "after": 85.8}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1126.9, "after": 168.5, "stop": 81.6}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1326.0, "after": 106.1, "stop": 173.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1275.0, "after": 173.5, "stop": 93.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1355.3, "after": 141.0, "stop": 44.1}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 462.2, "after": 109.8, "stop": 50.2}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 426.0, "after": 124.9, "stop": 54.0}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 444.8, "after": 90.4, "stop": 26.5}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 481.1, "after": 212.9, "stop": 22.7}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1041.6, "after": 121.2}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1198.6, "after": 194.3}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1156.9, "after": 125.8}
+{"repository": "A, 1,444 files", "agents": 4, "build": "0.4.0", "before": 1366.1, "after": 88.9}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 525.8, "after": 129.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 480.2, "after": 145.4}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 425.9, "after": 68.6}
+{"repository": "A, 1,444 files", "agents": 4, "build": "new", "before": 481.1, "after": 60.2}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 364.7, "after": 153.3, "stop": 233.7}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 371.5, "after": 100.5, "stop": 69.7}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 422.1, "after": 208.7, "stop": 149.8}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 439.5, "after": 404.5, "stop": 45.7}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 996.9, "after": 129.1, "stop": 95.3}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1129.3, "after": 154.2, "stop": 16.8}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1284.8, "after": 106.8, "stop": 93.6}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1296.4, "after": 178.6, "stop": 20.3}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 842.5, "after": 144.3}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 869.0, "after": 177.9}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 976.8, "after": 103.0}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1079.1, "after": 108.7}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 392.9, "after": 98.1}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 344.3, "after": 190.8}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 350.4, "after": 75.1}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 446.1, "after": 76.1}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 343.7, "after": 156.0}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 359.2, "after": 205.9}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 334.4, "after": 139.3}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 383.2, "after": 236.9}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1096.7, "after": 120.1}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1160.3, "after": 160.3}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1120.5, "after": 175.2}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1263.9, "after": 279.9}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 337.6, "after": 91.2, "stop": 174.3}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 388.0, "after": 78.4, "stop": 121.3}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 359.5, "after": 176.5, "stop": 71.5}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 369.2, "after": 171.5, "stop": 46.6}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 903.4, "after": 174.7, "stop": 27.0}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 957.1, "after": 99.2, "stop": 95.8}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1012.9, "after": 175.2, "stop": 17.4}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1221.0, "after": 108.8, "stop": 16.2}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 890.2, "after": 223.3}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 918.7, "after": 252.6}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1081.5, "after": 94.0}
+{"repository": "B, 992 files", "agents": 4, "build": "0.4.0", "before": 1222.1, "after": 93.9}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 300.2, "after": 140.6}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 324.3, "after": 76.8}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 331.7, "after": 250.4}
+{"repository": "B, 992 files", "agents": 4, "build": "new", "before": 313.2, "after": 285.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 977.5, "after": 82.8, "stop": 60.3}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 807.9, "after": 233.4, "stop": 301.1}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 835.8, "after": 420.5, "stop": 220.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1057.2, "after": 334.6, "stop": 43.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 883.1, "after": 306.9, "stop": 187.9}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 854.9, "after": 305.2, "stop": 251.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 786.6, "after": 516.5, "stop": 71.1}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 888.8, "after": 580.0, "stop": 20.1}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 1858.7, "after": 229.4, "stop": 67.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 1807.2, "after": 313.8, "stop": 499.1}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2337.0, "after": 275.4, "stop": 173.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2330.7, "after": 338.7, "stop": 146.0}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2442.8, "after": 244.2, "stop": 54.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2680.1, "after": 127.2, "stop": 44.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2280.1, "after": 708.2, "stop": 22.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 3013.6, "after": 187.1, "stop": 18.9}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 1527.7, "after": 234.5}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 1613.5, "after": 420.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2021.5, "after": 220.9}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2184.5, "after": 256.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2244.7, "after": 253.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2659.6, "after": 130.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2995.8, "after": 92.8}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 3009.0, "after": 87.5}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 953.6, "after": 103.0}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 934.6, "after": 283.0}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1028.1, "after": 268.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 874.7, "after": 532.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 981.5, "after": 313.3}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1184.7, "after": 146.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 852.2, "after": 454.8}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1261.3, "after": 84.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2219.0, "after": 466.9}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2279.3, "after": 526.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2854.7, "after": 250.5}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2980.1, "after": 449.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2983.7, "after": 396.7}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 3261.4, "after": 270.7}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 3462.7, "after": 122.5}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 3573.2, "after": 211.0}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 874.2, "after": 207.0}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 947.0, "after": 125.5}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 916.9, "after": 122.9}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1050.8, "after": 241.7}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 955.8, "after": 427.5}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1314.7, "after": 89.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1331.5, "after": 114.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1380.2, "after": 72.5}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 776.9, "after": 261.6, "stop": 132.3}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 761.0, "after": 213.9, "stop": 55.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 794.7, "after": 119.8, "stop": 134.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 874.5, "after": 110.5, "stop": 507.7}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1109.2, "after": 172.4, "stop": 49.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1222.2, "after": 93.0, "stop": 29.5}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 985.6, "after": 131.6, "stop": 191.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 817.4, "after": 601.3, "stop": 158.7}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 1926.0, "after": 456.1, "stop": 111.8}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2315.2, "after": 326.6, "stop": 205.8}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2308.4, "after": 459.6, "stop": 61.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2860.0, "after": 130.9, "stop": 129.0}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2874.5, "after": 206.4, "stop": 83.3}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2741.5, "after": 483.2, "stop": 175.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 3269.8, "after": 298.4, "stop": 43.3}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 3334.2, "after": 203.7, "stop": 147.9}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 1076.1, "after": 495.6}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2317.6, "after": 182.0}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2184.0, "after": 287.5}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2244.4, "after": 466.1}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2546.9, "after": 214.7}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2543.2, "after": 226.7}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2831.4, "after": 147.3}
+{"repository": "A, 1,444 files", "agents": 8, "build": "0.4.0", "before": 2933.0, "after": 107.3}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 977.2, "after": 87.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 944.1, "after": 137.1}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 981.0, "after": 515.3}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 898.8, "after": 271.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 939.3, "after": 494.2}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1128.7, "after": 361.4}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1202.8, "after": 102.9}
+{"repository": "A, 1,444 files", "agents": 8, "build": "new", "before": 1209.5, "after": 587.3}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1504.9, "after": 382.8, "stop": 200.9}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1557.2, "after": 299.1, "stop": 352.8}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1439.1, "after": 621.9, "stop": 84.2}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1852.4, "after": 345.9, "stop": 99.9}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2120.1, "after": 102.4, "stop": 24.1}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2524.2, "after": 205.1, "stop": 95.1}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2374.3, "after": 201.8, "stop": 21.2}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2135.8, "after": 399.7, "stop": 206.4}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 592.8, "after": 153.4, "stop": 195.8}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 520.0, "after": 269.9, "stop": 38.2}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 678.4, "after": 187.4, "stop": 264.9}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 520.2, "after": 364.4, "stop": 133.6}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 1067.0, "after": 108.7, "stop": 79.1}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 579.7, "after": 728.3, "stop": 98.2}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 620.2, "after": 636.4, "stop": 20.9}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 630.4, "after": 312.6, "stop": 351.7}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 573.2, "after": 141.3}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 661.3, "after": 131.3}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 916.8, "after": 145.7}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 631.0, "after": 509.7}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 611.1, "after": 401.3}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 586.6, "after": 569.1}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 683.7, "after": 639.0}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 1065.6, "after": 120.5}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1321.8, "after": 330.7}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1778.6, "after": 326.2}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1772.0, "after": 146.3}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1751.8, "after": 166.9}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1843.3, "after": 486.4}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1657.9, "after": 480.0}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2475.5, "after": 90.3}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2481.5, "after": 168.8}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 614.6, "after": 151.5}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 492.2, "after": 141.4}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 618.1, "after": 192.6}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 659.0, "after": 383.0}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 917.0, "after": 189.4}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 469.2, "after": 282.7}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 737.2, "after": 318.6}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 687.6, "after": 271.2}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1164.9, "after": 260.2}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1277.4, "after": 333.3}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1565.5, "after": 367.2}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1614.5, "after": 380.0}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1740.0, "after": 434.4}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2020.8, "after": 194.0}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2168.5, "after": 149.5}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2012.8, "after": 321.2}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1524.8, "after": 179.8, "stop": 155.4}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1589.2, "after": 172.9, "stop": 328.2}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1613.6, "after": 147.4, "stop": 356.1}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1612.1, "after": 318.2, "stop": 184.7}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1479.2, "after": 691.9, "stop": 19.0}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1960.8, "after": 191.2, "stop": 120.5}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2286.3, "after": 136.6, "stop": 122.0}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2509.6, "after": 212.3, "stop": 21.9}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 689.2, "after": 260.5, "stop": 63.2}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 656.7, "after": 306.1, "stop": 87.6}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 716.7, "after": 400.0, "stop": 31.6}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 857.2, "after": 467.7, "stop": 50.1}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 875.9, "after": 115.5, "stop": 308.6}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 1186.4, "after": 97.1, "stop": 49.7}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 655.9, "after": 760.9, "stop": 72.5}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 1311.0, "after": 149.4, "stop": 18.8}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 570.0, "after": 89.5}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 601.6, "after": 190.5}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 413.7, "after": 270.7}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 573.0, "after": 280.1}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 525.9, "after": 306.1}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 763.4, "after": 239.9}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 709.1, "after": 391.2}
+{"repository": "B, 992 files", "agents": 8, "build": "new", "before": 694.0, "after": 361.4}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1219.9, "after": 297.1}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1638.1, "after": 183.3}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1387.6, "after": 631.9}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1761.8, "after": 180.9}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1820.2, "after": 431.6}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1594.8, "after": 600.6}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 2213.8, "after": 183.3}
+{"repository": "B, 992 files", "agents": 8, "build": "0.4.0", "before": 1861.0, "after": 549.4}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 276.6, "after": 92.1, "stop": 15.7}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 91.8, "after": 66.1, "stop": 18.9}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 91.2, "after": 62.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 385.7, "after": 159.4}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 423.7, "after": 125.7}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 88.8, "after": 65.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 288.1, "after": 93.6, "stop": 20.9}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 85.2, "after": 58.8, "stop": 20.3}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 86.0, "after": 63.7}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 281.3, "after": 89.8}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 260.9, "after": 84.1}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 88.6, "after": 56.8}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 282.5, "after": 76.5, "stop": 16.0}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 72.5, "after": 67.5, "stop": 17.1}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 333.6, "after": 88.3}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 84.5, "after": 60.8}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 76.8, "after": 62.7}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 286.9, "after": 75.4}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 263.9, "after": 84.2, "stop": 19.4}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 91.4, "after": 58.2, "stop": 20.3}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 72.8, "after": 52.7, "stop": 17.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 261.0, "after": 91.7, "stop": 16.3}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 70.3, "after": 56.8}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 277.3, "after": 94.3}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 288.3, "after": 78.4}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 88.3, "after": 57.0}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 80.9, "after": 61.0, "stop": 17.2}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 284.5, "after": 79.5, "stop": 18.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 264.4, "after": 89.6}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 84.8, "after": 50.3}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 91.6, "after": 60.4}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 282.8, "after": 78.2}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 104.0, "after": 49.1, "stop": 19.6}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 255.0, "after": 84.3, "stop": 15.5}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 304.4, "after": 99.9}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 92.5, "after": 73.4}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 84.0, "after": 72.3}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 319.5, "after": 102.0}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 91.8, "after": 71.3, "stop": 21.6}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 335.7, "after": 104.1, "stop": 21.7}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 87.8, "after": 95.9, "stop": 22.8}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 303.4, "after": 115.2, "stop": 19.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 309.5, "after": 111.7}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 116.8, "after": 72.8}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 89.5, "after": 91.5}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 277.5, "after": 94.7}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 93.4, "after": 65.2, "stop": 21.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 281.3, "after": 109.1, "stop": 19.7}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 80.0, "after": 68.5}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 292.2, "after": 99.1}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 80.0, "after": 68.6}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 284.2, "after": 114.9}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 268.2, "after": 89.6, "stop": 19.2}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 88.4, "after": 72.3, "stop": 21.9}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 81.4, "after": 65.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 292.4, "after": 88.6}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 285.3, "after": 163.8}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 88.3, "after": 67.8}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 277.0, "after": 87.1, "stop": 18.7}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 81.6, "after": 71.6, "stop": 20.6}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 89.4, "after": 69.6, "stop": 21.1}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 285.1, "after": 102.7, "stop": 19.5}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 284.0, "after": 105.6}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 90.1, "after": 69.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 283.2, "after": 100.6}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 84.4, "after": 67.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 272.3, "after": 95.5, "stop": 19.5}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 88.8, "after": 68.5, "stop": 20.3}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 297.5, "after": 96.1}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 90.1, "after": 67.8}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 84.2, "after": 64.0}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 292.0, "after": 87.7}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 103.1, "after": 65.5, "stop": 19.3}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 273.4, "after": 89.9, "stop": 19.4}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 74.2, "after": 74.5}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 275.5, "after": 94.0}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 76.9, "after": 69.8}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 279.1, "after": 89.1}
+{"repository": "C, 10 files", "agents": 1, "build": "new", "before": 76.3, "after": 66.0, "stop": 21.3}
+{"repository": "C, 10 files", "agents": 1, "build": "0.4.0", "before": 281.5, "after": 96.5, "stop": 23.3}
