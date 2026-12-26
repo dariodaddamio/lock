@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>The film on the Overview page</title>
+<style>
+  @font-face { font-family: Inter; font-weight: 600; src: url("../theme/fonts/inter-600-core.woff2"); }
+  @font-face { font-family: "IBM Plex Mono"; font-weight: 400; src: url("../theme/fonts/ibm-plex-mono-400-core.woff2"); }
+  @font-face { font-family: "IBM Plex Mono"; font-weight: 600; src: url("../theme/fonts/ibm-plex-mono-600-core.woff2"); }
+  /* The colours of a code block in the dark theme. */
+  :root { --ground: #222; --ink: #f5f5f5; --soft: #b8b8b8; --added: #7ee2a0; --removed: #ff9d95; --comment: #9a9a9a; --keyword: #d2a8ff; }
+  body { margin: 0; width: 1600px; height: 900px; overflow: hidden; background: var(--ground); color: var(--ink); }
+  .scene { position: absolute; inset: 0; padding: 56px 80px; }
+  h1 { margin: 0; font: 600 40px/48px Inter; letter-spacing: -0.02em; }
+  .view { position: absolute; inset: 136px 80px 40px; overflow: hidden; }
+  pre { margin: 0; font: 400 27px/38px "IBM Plex Mono"; }
+  .line { min-height: 38px; }
+  .soft { color: var(--soft); }
+  .command { font-weight: 600; }
+  .added { color: var(--added); }
+  .removed { color: var(--removed); }
+  .comment { color: var(--comment); }
+  .keyword { color: var(--keyword); }
+  .caret { display: inline-block; width: 15px; height: 30px; margin-bottom: -6px; background: var(--ink); }
+</style>
+<body></body>
+<script>
+  const make = (tag, name, text) => Object.assign(document.createElement(tag), { className: name ?? '', textContent: text ?? '' });
+  const smooth = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+  let scenes;
+  /** `script` comes from script.mjs: scenes with a caption, a length and lines that appear at `at` seconds. */
+  window.start = async (script) => {
+    scenes = script.map((scene) => {
+      const box = make('div', 'scene');
+      const view = make('div', 'view');
+      const pre = make('pre');
+      box.append(make('h1', '', scene.caption), view);
+      view.append(pre);
+      const lines = scene.lines.map(({ text = '', parts, kind, at = 0, typed }) => {
+        const line = make('div', `line ${kind ?? ''}`);
+        for (const [words, look] of parts ?? [[text]]) line.append(make('span', look, words));
+        const answer = make('span', 'command');
+        const caret = make('span', 'caret');
+        if (typed) line.append(answer, caret);
+        pre.append(line);
+        return { line, at, typed, answer, caret };
+      });
+      document.body.append(box);
+      return { ...scene, box, pre, lines };
+    });
+    await document.fonts.ready;
+    return scenes.reduce((sum, scene) => sum + scene.seconds, 0);
+  };
+  const FADE = 0.4;
+  window.seek = (time) => {
+    let begin = 0;
+    for (const { seconds, box, pre, lines, scroll } of scenes) {
+      const now = time - begin;
+      begin += seconds;
+      box.style.opacity = smooth(now / FADE) * smooth((seconds - now) / FADE);
+      box.style.visibility = now >= 0 && now < seconds ? 'visible' : 'hidden';
+      for (const { line, at, typed, answer, caret } of lines) {
+        line.style.opacity = at ? smooth((now - at) / 0.35) : 1;
+        if (!typed) continue;
+        answer.textContent = now >= typed.at ? typed.text : '';
+        caret.style.opacity = now >= at && now < typed.at + 0.4 ? 1 : 0;
+      }
+      if (scroll) pre.style.transform = `translateY(${-38 * scroll.lines * smooth((now - scroll.at) / 0.7)}px)`;
+    }
+  };
+  /** Text that leaves its scene, at the end of each scene. */
+  window.cutOff = () => scenes.flatMap(({ caption, pre, box, seconds, scroll }) => {
+    const wide = [...pre.children].filter((line) => line.scrollWidth > line.clientWidth + 1).map((line) => `${caption}: ${line.textContent}`);
+    const high = pre.scrollHeight - 38 * (scroll?.lines ?? 0) > pre.parentElement.clientHeight ? [`${caption}: too many lines`] : [];
+    return [...wide, ...high];
+  });
+</script>
+</html>

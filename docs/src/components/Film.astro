@@ -1,0 +1,91 @@
+---
+/**
+ * A silent film that loops. Until it comes into view, and for people who prefer reduced
+ * motion or have no JavaScript, it is a still picture. The slot holds the same in words.
+ */
+interface Props {
+  src: string;
+  still: string;
+  alt: string;
+  label: string;
+}
+const { src, still, alt, label } = Astro.props;
+---
+
+<figure class="film not-content" data-src={src}>
+  <div class="film__screen">
+    <img src={still} alt={alt} width="1600" height="900" loading="lazy" decoding="async" />
+    <video muted loop playsinline preload="none" width="1600" height="900" aria-hidden="true" tabindex="-1"></video>
+  </div>
+  <div class="film__below">
+    <button type="button" hidden aria-label={`Play ${label}`} data-label={label}>
+      <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path class="film__play" d="M7 4.5v15l12-7.5z"></path>
+        <path class="film__pause" d="M6 5h4v14H6zM14 5h4v14h-4z"></path>
+      </svg>
+      <span>Play</span>
+    </button>
+    <details>
+      <summary>The film in words</summary>
+      <slot />
+    </details>
+  </div>
+</figure>
+
+<script>
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  for (const film of document.querySelectorAll<HTMLElement>('.film')) {
+    const video = film.querySelector('video')!;
+    const button = film.querySelector('button')!;
+    // What the person chose with the button. Without a choice, the film plays unless motion is reduced.
+    let chosen: boolean | undefined;
+    let inView = false;
+    const update = () => {
+      if (inView && (chosen ?? !calm.matches)) {
+        if (!video.getAttribute('src')) video.src = film.dataset.src!;
+        // A browser can refuse to start a film by itself. The button then still says Play.
+        video.play().catch(() => {});
+      } else video.pause();
+    };
+    const show = () => {
+      const word = video.paused ? 'Play' : 'Pause';
+      film.toggleAttribute('data-playing', !video.paused);
+      button.querySelector('span')!.textContent = word;
+      button.setAttribute('aria-label', `${word} ${button.dataset.label}`);
+    };
+    video.addEventListener('playing', () => film.setAttribute('data-started', ''));
+    video.addEventListener('play', show);
+    video.addEventListener('pause', show);
+    button.addEventListener('click', () => {
+      chosen = video.paused;
+      update();
+    });
+    calm.addEventListener('change', update);
+    button.hidden = false;
+    new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      update();
+    }, { threshold: 0.25 }).observe(film.querySelector('.film__screen')!);
+  }
+</script>
+
+<style>
+  .film { margin: 2rem 0 0; }
+  .film__screen { position: relative; overflow: hidden; border-radius: 0.75rem; background: #222; aspect-ratio: 16 / 9; }
+  .film__screen :is(img, video) { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+  .film video { visibility: hidden; }
+  .film[data-started] video { visibility: visible; }
+  .film__below { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 1.5rem; margin-top: 0.5rem; font-size: 0.875rem; }
+  .film button { display: inline-flex; align-items: center; gap: 0.5rem; min-height: var(--target); border: 0; border-radius: 0.5rem; padding: 0 0.75rem; background: var(--muted); color: var(--ink); font: 600 0.875rem/1.4 var(--ui); cursor: pointer; }
+  .film button:hover { background: var(--picked); }
+  .film button[hidden], .film__pause, .film[data-playing] .film__play { display: none; }
+  .film[data-playing] .film__pause { display: inline; }
+  .film details { flex: 1 1 16rem; min-width: 0; }
+  .film summary { display: flex; align-items: center; min-height: var(--target); font-weight: 600; cursor: pointer; list-style: none; }
+  .film summary::-webkit-details-marker { display: none; }
+  .film summary::after { width: 0.375rem; height: 0.375rem; margin-left: 0.625rem; border: solid; border-width: 0 2px 2px 0; rotate: 45deg; content: ""; }
+  .film details[open] summary::after { rotate: 225deg; }
+  .film details :global(ol) { margin: 0.25rem 0 0; padding-left: 1.25rem; line-height: 1.55; }
+  .film details :global(li + li) { margin-top: 0.375rem; }
+  @media print { .film__below { display: none; } }
+</style>
