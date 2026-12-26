@@ -45,6 +45,17 @@ const codeTitle = {
   },
 };
 
+/** Gives added, removed, passed and failed lines of plain output their colour. */
+const outputLines = {
+  name: 'docs-theme:output-lines',
+  line(node) {
+    if (this.options.lang !== 'text') return;
+    const text = node.children.map((part) => part.children?.[0]?.value ?? '').join('');
+    if (/^\s*\+ |^PASS\b/.test(text)) this.addClassToHast(node, 'added');
+    if (/^\s*- |^FAIL\b/.test(text)) this.addClassToHast(node, 'removed');
+  },
+};
+
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
 /**
@@ -100,7 +111,7 @@ export default function docsTheme() {
                 markdown: {
                   // Quoted messages and options such as --base keep their characters.
                   smartypants: false,
-                  shikiConfig: { theme: 'css-variables', transformers: [codeTitle] },
+                  shikiConfig: { theme: 'css-variables', transformers: [codeTitle, outputLines] },
                 },
               }),
           },

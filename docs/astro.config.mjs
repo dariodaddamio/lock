@@ -15,7 +15,6 @@ export default defineConfig({
       plugins: [docsTheme()],
       description:
         "Freeze regions of a repository so coding agents cannot change them without a person's approval.",
-      editLink: { baseUrl: `${repository}/edit/main/docs/` },
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 },
       sidebar: [
         { label: 'Overview', link: '/' },
