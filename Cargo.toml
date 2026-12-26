@@ -1,6 +1,6 @@
 [package]
 name = "lock-hook"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 # Let chains need 1.88.
 rust-version = "1.88"
@@ -20,13 +20,34 @@ path = "src/main.rs"
 [dependencies]
 # OS-backed snapshot coordination while retaining the Rust 1.88 minimum.
 fs2 = "0.4.3"
+# `src/direct` reads git's files itself, because starting git is slow on Windows. memchr is
+# in serde_json already. miniz_oxide unpacks git objects.
+memchr = "2"
+miniz_oxide = "0.8"
 serde_json = { version = "1", features = ["preserve_order"] }
 # Names git objects as git does, and like git it notices content that was built to share its
 # name with another one.
 sha1-checked = "0.10"
 sha2 = "0.10"
 
+[features]
+# Only for tests: reads git's files without git on every system, not only on Windows, so
+# that Linux can compare the two ways. A release build with it does not compile.
+direct-everywhere = []
+
+# Version information in the Windows program. Used only when building on Windows.
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
+
+# The release build, but with the test switch above allowed.
+[profile.attack]
+inherits = "release"
+lto = false
+codegen-units = 16
+debug-assertions = true
+overflow-checks = false

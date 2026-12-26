@@ -1,23 +1,23 @@
 # Security
 
-`lock` exists to stop coding agents from changing locked text without a person's
-approval. Any way around that is a security issue, so we want to hear about it.
+Any way for a coding agent to change locked text without a person's approval is a security issue.
 
 ## What to report
 
-- A tool call, shell command, or sequence of steps that lets an agent change locked
-  text, remove a lock, or write an approval record without a person.
+- A tool call, shell command or series of steps that lets an agent change locked text, remove a
+  lock or write an approval without a person.
 - A way for an agent to remove or turn off the hooks without `lock` undoing it.
 - A way to make Claude Code's approval prompt approve a change without a person.
 
-The cases on the [Limits page](https://lock.dariodaddamio.com/limits/) are known, so
-they are not reports, but ideas to close them are welcome as issues.
+You don't need to report the
+[known limitations](https://lock.dariodaddamio.com/limits/#known-limitations). If you have an idea
+for fixing one, open an issue.
 
-## How to report
+## Reporting a vulnerability
 
-Report a vulnerability privately through
+Report vulnerabilities privately through
 [GitHub security advisories](https://github.com/dariodaddamio/lock/security/advisories/new).
-Include the agent and its version, your operating system, and the steps or the hook
-input that reproduce the problem. You will get an answer within a week.
+Include the agent and its version, your operating system, and the steps or hook input to reproduce
+the problem. You'll get a response within a week.
 
 Only the latest release gets security fixes.

@@ -1,13 +1,13 @@
 //! Locks and approvals as git sees them: in a commit, in the index, or in the
 //! working tree.
 
+use crate::direct::is_named;
 use crate::head;
 use crate::history::Branch;
 use crate::hook::common_dir;
 use crate::paths::{eq, normalize, plain};
 use crate::regions::{self, hash, supports_markers};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -162,7 +162,7 @@ pub fn index_entries(
 /// A file in the working tree, or `None` when there is none at this path. A file that is
 /// there and cannot be read is an error.
 pub fn read_disk(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match fs::read(path) {
+    match crate::paths::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error)
             if matches!(
@@ -362,6 +362,9 @@ impl View {
         // No commit holds a path like these, and git refuses to look for some of them.
         let possible = |path: &String| {
             !path.starts_with('/')
+                && !Path::new(path).is_absolute()
+                // `C:x` is a path on a drive too, and `is_absolute` does not say so.
+                && !(cfg!(windows) && path.as_bytes().get(1) == Some(&b':'))
                 && !path
                     .split('/')
                     .any(|part| matches!(part, "" | "." | ".." | ".git"))
@@ -589,24 +592,6 @@ pub(crate) fn objects(
     Ok(found)
 }
 
-/// Whether an object has the content that its name stands for. git does not look at this when
-/// it reads one, and any command can write another file in its place. Content that was built
-/// to share its name with another one does not count either: then the name does not say
-/// which of the two it is.
-fn is_named(name: &str, kind: &str, content: &[u8]) -> bool {
-    let head = format!("{kind} {}\0", content.len());
-    let hex = |hash: &[u8]| -> String { hash.iter().map(|byte| format!("{byte:02x}")).collect() };
-    if name.len() == 64 {
-        let hash = Sha256::new().chain_update(head).chain_update(content);
-        return hex(&hash.finalize()) == name;
-    }
-    let mut hasher = sha1_checked::Sha1::new();
-    hasher.update(head);
-    hasher.update(content);
-    let hash = hasher.try_finalize();
-    !hash.has_collision() && hex(hash.hash()) == name
-}
-
 /// Each answer is `<id> <kind> <size>\n<content>\n`, or `<id> missing\n`.
 fn answers(
     from: ChildStdout,
@@ -733,8 +718,8 @@ pub fn unsupported_markers(root: &Path) -> Result<Vec<String>, String> {
 /// The paths in `marked`, found in the working tree, that cannot hold markers. It only
 /// gives a warning, so a list that cannot be read is no error here.
 pub fn unsupported_among(root: &Path, marked: &[String]) -> Vec<String> {
-    let whole =
-        parse_file_locks(fs::read(root.join(FILE_LOCKS)).ok().as_deref()).unwrap_or_default();
+    let whole = parse_file_locks(crate::paths::read(root.join(FILE_LOCKS)).ok().as_deref())
+        .unwrap_or_default();
     marked
         .iter()
         .filter(|path| !supports_markers(path) && !whole.iter().any(|locked| eq(locked, path)))
@@ -1157,7 +1142,7 @@ pub fn disk_approvals<'a>(
             Err(name) if !lenient => return Err(odd_name(&name.to_string_lossy())),
             _ => continue,
         };
-        let record = match fs::read(item.path())
+        let record = match crate::paths::read(item.path())
             .map_err(|error| format!("{name}: {error}"))
             .and_then(|bytes| parse_approval(&name, &bytes))
         {

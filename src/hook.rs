@@ -6,6 +6,7 @@
 //! are checked by `watch`, and agent settings by `guard`.
 
 use crate::ask::{self, Ask};
+use crate::direct::Settings;
 use crate::paths::{eq, relative, under};
 use crate::regions::{hash, regions, supports_markers, text_left};
 use crate::repo::{
@@ -132,6 +133,9 @@ pub fn run(host: Host) -> i32 {
             let input = input.strip_prefix('\u{feff}').unwrap_or(&input);
             let payload = serde_json::from_str::<Value>(input)
                 .map_err(|_| "the hook input is not JSON".to_string())?;
+            crate::trace::step("parsed the tool call");
+            let event = text(&payload, &["hook_event_name", "hookEventName"]).unwrap_or_default();
+            TURN_ENDS.store(event.eq_ignore_ascii_case("stop"), Ordering::SeqCst);
             if is_pre_event(&payload) {
                 watchdog(host);
             }
@@ -195,13 +199,25 @@ pub fn run(host: Host) -> i32 {
             let reason = format!("lock could not check this tool call, so it was blocked: {error}");
             println!("{}", format_message(host, "deny", &reason));
             eprintln!("{reason}");
-            2
+            failure_code(host)
         }
     };
     // The answer is out and the snapshot lock is released, so slow deletes no longer
     // hold up the agent or other agents' checks.
     crate::watch::empty_trash();
     code
+}
+
+/// Whether this call is for the end of a turn.
+static TURN_ENDS: AtomicBool = AtomicBool::new(false);
+
+/// The exit code when lock could not do its work. 2 blocks the call. At the end of a turn,
+/// Claude Code would take it as an order to go on, and nothing is left to block.
+pub(crate) fn failure_code(host: Host) -> i32 {
+    match host == Host::Claude && TURN_ENDS.load(Ordering::SeqCst) {
+        true => 0,
+        false => 2,
+    }
 }
 
 fn is_pre_event(payload: &Value) -> bool {
@@ -425,7 +441,7 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
     if is_pre_event(payload) && SAFE_TOOLS.contains(&tool.as_str()) {
         return Ok(Outcome::Allow);
     }
-    crate::trace::step("parsed the tool call");
+    crate::trace::step("found the repository");
     // A shell command or a tool that lock cannot read is checked by what it changed, so
     // its files are copied before it runs. The copy is the slow part of the check, so it
     // is made before the snapshot lock is taken, and checked again under the lock in
@@ -462,8 +478,6 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
         .into_iter()
         .map(|root| watch::synchronize(root))
         .collect::<Result<_, _>>()?;
-    let protected = protected_dirs(&root);
-
     match event.as_str() {
         "stop" | "sessionend" => {
             // A command that runs in the background may still change files after it
@@ -563,7 +577,10 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
         }
         let mut refusals = Vec::new();
         for candidate in &roots {
-            let protected = protected_dirs(candidate);
+            let protected = match inline_patches.is_empty() {
+                true => Vec::new(),
+                false => protected_dirs(candidate, None),
+            };
             let candidate_changes: Vec<Change> = inline_patches
                 .iter()
                 .flat_map(|patch| patch_changes(candidate, &cwd, patch))
@@ -582,7 +599,14 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
     } else if SAFE_TOOLS.contains(&tool.as_str()) {
         return Ok(Outcome::Allow);
     } else if EDIT_WORDS.iter().any(|word| tool.contains(word)) {
-        let changes = proposals(&root, &protected, &cwd, &tool, input, payload)?;
+        let changes = proposals(
+            &root,
+            &protected_dirs(&root, None),
+            &cwd,
+            &tool,
+            input,
+            payload,
+        )?;
         if roots.len() > 1 {
             return decide_nested_edit(host, payload, &cwd, &tool, input, &roots);
         }
@@ -613,7 +637,7 @@ pub(crate) fn decide(host: Host, payload: &Value) -> Result<Outcome, String> {
         }
         return Ok(Outcome::Allow);
     };
-    let refusals = judge_all(&root, &protected, &changes)?;
+    let refusals = judge_all(&root, &protected_dirs(&root, None), &changes)?;
     if refusals.is_empty() {
         // A hard link to a file locked as a whole is another path to the same bytes, and a
         // diff can name and move files in ways that lock does not replay. So the edit is let
@@ -693,7 +717,7 @@ fn decide_nested_edit(
     let mut refusals = Vec::new();
     let mut snapshots = Vec::new();
     for root in roots {
-        let protected = protected_dirs(root);
+        let protected = protected_dirs(root, None);
         let changes = proposals(root, &protected, cwd, tool, input, payload)?;
         // A tool lock cannot read, or an edit that may go through a hard link to a
         // file locked as a whole, is checked by what it changed.
@@ -847,15 +871,15 @@ struct Change {
 /// yet it holds the same bytes. A copy passes this too, and its check after the edit
 /// then finds the locked file unchanged.
 fn may_alias_locked_file(root: &Path, path: &str) -> bool {
-    let Ok(bytes) = fs::read(root.join(path)) else {
+    let Ok(bytes) = crate::paths::read(root.join(path)) else {
         return false;
     };
-    let locked =
-        parse_file_locks(fs::read(root.join(FILE_LOCKS)).ok().as_deref()).unwrap_or_default();
+    let locked = parse_file_locks(crate::paths::read(root.join(FILE_LOCKS)).ok().as_deref())
+        .unwrap_or_default();
     locked.iter().any(|file| {
         !eq(file, path)
             && fs::metadata(root.join(file)).is_ok_and(|meta| meta.len() == bytes.len() as u64)
-            && fs::read(root.join(file)).is_ok_and(|locked| locked == bytes)
+            && crate::paths::read(root.join(file)).is_ok_and(|locked| locked == bytes)
     })
 }
 
@@ -864,7 +888,7 @@ fn normalized(text: &str) -> String {
 }
 
 fn read(root: &Path, path: &str) -> Option<String> {
-    fs::read(root.join(path))
+    crate::paths::read(root.join(path))
         .ok()
         .map(|bytes| normalized(&crate::regions::decode(&bytes).0))
 }
@@ -889,8 +913,9 @@ pub(crate) fn canonical_existing(path: &Path) -> Option<PathBuf> {
 }
 
 /// lock's own state and the directory git runs hooks from. No agent edit to these is
-/// legitimate, and `watch` undoes what a command or other tool changed in them.
-pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
+/// legitimate, and `watch` undoes what a command or other tool changed in them. `settings` are
+/// those of git, when the caller has read them.
+pub(crate) fn protected_dirs(root: &Path, settings: Option<&Settings>) -> Vec<PathBuf> {
     let git = git_dir(root);
     let common = common_dir(&git);
     let mut dirs = vec![
@@ -901,7 +926,11 @@ pub(crate) fn protected_dirs(root: &Path) -> Vec<PathBuf> {
     ];
     // Asking git costs a process on every edit, so it is only asked when some config
     // could move the hooks directory.
-    if config_may_set_hooks_path(&git, &common)
+    let may_move = match settings {
+        Some(settings) => settings.iter().any(|one| one.key == "core.hookspath"),
+        None => config_may_set_hooks_path(&git, &common),
+    };
+    if may_move
         && let Ok(output) = crate::repo::git(root, &["rev-parse", "--git-path", "hooks"])
         && let Ok(path) = String::from_utf8(output)
     {
@@ -964,7 +993,7 @@ fn config_may_set_hooks_path(git: &Path, common: &Path) -> bool {
         PathBuf::from(r"C:\Program Files\Git\etc\gitconfig"),
     ];
     files.iter().any(|file| {
-        fs::read(file).is_ok_and(|bytes| {
+        crate::paths::read(file).is_ok_and(|bytes| {
             let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
             text.contains("hookspath") || text.contains("[include")
         })
