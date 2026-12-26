@@ -26,6 +26,10 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha1-checked = "0.10"
 sha2 = "0.10"
 
+# Version information in the Windows program. Used only when building on Windows.
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [profile.release]
 lto = true
 codegen-units = 1
