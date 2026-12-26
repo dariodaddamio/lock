@@ -1,0 +1,28 @@
+---
+import Icon from './Icon.astro';
+
+const { pagination } = Astro.locals.starlightRoute;
+/** The menu can also hold links to other sites. They are not the next page. */
+const [prev, next] = [pagination.prev, pagination.next].map((link) => (link?.href.startsWith('http') ? undefined : link));
+---
+
+<nav class="neighbours" aria-label="Previous and next page">
+  {
+    prev ? (
+      <a href={prev.href} rel="prev" aria-label={`Previous page: ${prev.label}`}>
+        <Icon name="left" />
+        <span>{prev.label}</span>
+      </a>
+    ) : (
+      <span />
+    )
+  }
+  {
+    next && (
+      <a href={next.href} rel="next" aria-label={`Next page: ${next.label}`}>
+        <span>{next.label}</span>
+        <Icon name="right" />
+      </a>
+    )
+  }
+</nav>

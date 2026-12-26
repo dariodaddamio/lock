@@ -1,0 +1,54 @@
+---
+/**
+ * A process as boxes and arrows. It is an ordered list, so a screen reader reads the steps in order
+ * and the text grows with the page. Words between backticks become code.
+ */
+interface Box {
+  title: string;
+  text?: string;
+  time?: string;
+}
+interface Step extends Partial<Box> {
+  /** Boxes that act at the same time. Use it in place of `title`. */
+  pair?: Box[];
+  /** What happens when this step stops the process. */
+  exit?: Box;
+  /** The step in which the thing itself happens. */
+  main?: boolean;
+}
+interface Props {
+  label: string;
+  steps: Step[];
+  caption?: string;
+}
+const { label, steps, caption } = Astro.props;
+const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+const rich = (text: string) => escape(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+---
+
+<figure class="flow not-content" style={`--steps:${steps.length}`}>
+  <ol aria-label={label}>
+    {
+      steps.map(({ pair, exit, main, title = '', text, time }) => (
+        <li data-exit={exit ? '' : undefined}>
+          <div class="flow__now">
+            {(pair ?? [{ title, text, time }]).map((box) => (
+              <div class="flow__box" data-main={main ? '' : undefined}>
+                <strong set:html={rich(box.title)} />
+                {box.text && <span set:html={rich(box.text)} />}
+                {box.time && <span class="flow__time">{box.time}</span>}
+              </div>
+            ))}
+          </div>
+          {exit && (
+            <div class="flow__box flow__exit">
+              <strong set:html={rich(exit.title)} />
+              {exit.text && <span set:html={rich(exit.text)} />}
+            </div>
+          )}
+        </li>
+      ))
+    }
+  </ol>
+  {caption && <figcaption set:html={rich(caption)} />}
+</figure>

@@ -1,0 +1,44 @@
+---
+title: Lock text that agents must not change
+description: Lock refuses or undoes a coding agent's changes to the parts of your repository that you marked as settled, until you approve the exact change.
+---
+
+import Flow from 'docs-theme/Flow.astro';
+
+<Flow
+  label="From an agent's edit to your answer"
+  steps={[
+    { title: 'You lock some text', text: 'Two comment lines around it are enough.' },
+    { title: 'An agent edits it', text: 'With its edit tool, a script or a commit.' },
+    { title: 'Lock steps in', text: 'The text stays as it was, and the agent reads why.' },
+    { title: 'You decide', text: 'You see the exact change.', exit: { title: 'No', text: 'The text stays locked.' } },
+    { title: 'Approved', text: 'This one change goes in. The lock stays on.', main: true },
+  ]}
+/>
+
+## Why not only a rule?
+
+An agent cannot tell which parts of a project are settled, such as the copy on a landing page or a released changelog entry, so it improves whatever looks improvable.
+
+| Approach | What it misses |
+| --- | --- |
+| A rule in `AGENTS.md` or `CLAUDE.md` | The agent can forget it in a long session, or decide that it does not apply. |
+| Read-only file permissions | They protect whole files only, and an agent can change them back. |
+| Code owner review | It finds the change after the agent has made it. |
+| Lock | The cases on [Limits](/limits/). |
+
+A rule is still useful next to Lock. It can say why the text is settled, so that the agent does not propose the change.
+
+## At a glance
+
+| | |
+| --- | --- |
+| Agents | Claude Code, Codex and Cursor |
+| Systems | macOS (Apple silicon and Intel), Linux and Windows (x64 and ARM64) |
+| What you can lock | Lines in most code, style, markup and config files ([list](/using/#file-types)), or any whole file |
+| Needs | Git. No server, account or background process. |
+| Size | One program of 1.5 to 2.2 MB, downloaded as about 0.7 to 1 MB |
+| Speed | 1 to 9 ms before an edit. Before a shell command, 27 to 204 ms in a repository with 10 files. [More numbers](/how-it-works/#what-it-costs) |
+| Version | 0.4.0, under the MIT licence |
+
+[Get started](/get-started/) takes about five minutes.

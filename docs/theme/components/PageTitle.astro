@@ -1,0 +1,32 @@
+---
+import Contents from './Contents.astro';
+import Icon from './Icon.astro';
+
+const { entry, sidebar, toc } = Astro.locals.starlightRoute;
+const { title, description } = entry.data;
+/** The search shows the short name from the menu. */
+const links = sidebar.flatMap((item) => (item.type === 'group' ? item.entries : [item]));
+const name = links.find((link) => link.type === 'link' && link.isCurrent)?.label ?? title;
+---
+
+<h1 id="_top" data-pagefind-meta={`name:${name}`}>{title}</h1>
+{description && <p class="lead">{description}</p>}
+{
+  toc && toc.items.length > 1 && (
+    <details class="folded" data-pagefind-ignore>
+      <summary>
+        On this page
+        <Icon name="down" />
+      </summary>
+      <Contents />
+    </details>
+  )
+}
+
+<script>
+  document.querySelectorAll<HTMLDetailsElement>('.folded').forEach((box) =>
+    box.addEventListener('click', (event) => {
+      if ((event.target as HTMLElement).closest('a')) box.open = false;
+    }),
+  );
+</script>

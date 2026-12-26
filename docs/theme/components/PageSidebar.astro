@@ -1,0 +1,32 @@
+---
+import Contents from './Contents.astro';
+---
+
+<nav class="contents__inner" aria-label="On this page"><p aria-hidden="true">On this page</p><Contents /></nav>
+
+<script>
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('.contents .contents-list a')];
+  const heads = links.map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1))));
+  let waiting = false;
+  const mark = () => {
+    waiting = false;
+    const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+    let current = -1;
+    heads.forEach((head, index) => {
+      if (head && (end ? head.getBoundingClientRect().top < innerHeight : head.getBoundingClientRect().top < 120)) current = index;
+    });
+    links.forEach((link, index) => {
+      if (index === Math.max(current, 0)) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
+    });
+  };
+  if (links.length) {
+    const later = () => {
+      if (!waiting) requestAnimationFrame(mark);
+      waiting = true;
+    };
+    addEventListener('scroll', later, { passive: true });
+    addEventListener('resize', later);
+    mark();
+  }
+</script>
