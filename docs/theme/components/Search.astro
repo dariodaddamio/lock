@@ -1,0 +1,122 @@
+---
+import Icon from './Icon.astro';
+
+const name = Astro.locals.starlightRoute.siteTitle;
+const bundle = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/pagefind/pagefind.js`;
+---
+
+<button type="button" class="search" aria-keyshortcuts="/ Control+K" aria-haspopup="dialog">
+  <Icon name="search" /><span>Search</span><kbd>/</kbd>
+</button>
+<dialog class="finder" aria-labelledby="finder-title" data-bundle={bundle} data-pagefind-ignore>
+  <div class="finder__top">
+    <h2 id="finder-title">Search {name}</h2>
+    <button type="button" class="icon-button finder__close" aria-label="Close the search"><Icon name="close" /></button>
+  </div>
+  <label for="finder-field">Page or section</label>
+  <input id="finder-field" type="search" autocomplete="off" spellcheck="false" aria-controls="finder-results" />
+  <p class="finder__count" role="status"></p>
+  <ul id="finder-results"></ul>
+</dialog>
+
+<script>
+  type Hit = { url: string; title: string; excerpt: string };
+  type Page = { url: string; meta: { title: string; name?: string }; excerpt: string; sub_results: Hit[] };
+  type Pagefind = {
+    options(options: object): Promise<void>;
+    init(): void;
+    debouncedSearch(text: string, options?: object, wait?: number): Promise<{ results: { data(): Promise<Page> }[] } | null>;
+  };
+
+  const dialog = document.querySelector<HTMLDialogElement>('.finder')!;
+  const button = document.querySelector<HTMLButtonElement>('.search')!;
+  const field = dialog.querySelector('input')!;
+  const list = dialog.querySelector('ul')!;
+  const count = dialog.querySelector<HTMLElement>('.finder__count')!;
+  let engine: Promise<Pagefind> | undefined;
+
+  const load = () => {
+    engine ??= import(/* @vite-ignore */ dialog.dataset.bundle!).then(async (found: Pagefind) => {
+      await found.options({ excerptLength: 14 });
+      found.init();
+      return found;
+    });
+    return engine;
+  };
+
+  const open = () => {
+    if (dialog.open) return;
+    dialog.showModal();
+    field.select();
+    load().catch(() => {
+      engine = undefined;
+      count.textContent = 'The search index could not be loaded.';
+    });
+  };
+
+  const row = ({ url, title, excerpt }: Hit, page?: string) => {
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    const name = document.createElement('strong');
+    const text = document.createElement('span');
+    link.href = url;
+    name.textContent = page ? `${page}: ${title}` : title;
+    text.innerHTML = excerpt;
+    link.append(name, text);
+    item.append(link);
+    return item;
+  };
+
+  const search = async () => {
+    const words = field.value.trim();
+    if (!words) {
+      list.replaceChildren();
+      count.textContent = '';
+      return;
+    }
+    try {
+      const answer = await (await load()).debouncedSearch(words, {}, 120);
+      if (!answer || words !== field.value.trim()) return;
+      const pages = await Promise.all(answer.results.slice(0, 8).map((result) => result.data()));
+      if (words !== field.value.trim()) return;
+      const rows = pages.flatMap((page) => {
+        const name = page.meta.name ?? page.meta.title;
+        const parts = page.sub_results.filter((part) => part.url.includes('#') && !part.url.endsWith('#_top')).slice(0, 3);
+        const own = { url: page.url, title: name, excerpt: parts.length ? '' : page.excerpt };
+        return [row(own), ...parts.map((part) => row(part, name))];
+      });
+      list.replaceChildren(...rows);
+      count.textContent = rows.length ? `${rows.length === 1 ? '1 result' : `${rows.length} results`}` : `Nothing matches “${words}”.`;
+    } catch {
+      engine = undefined;
+      list.replaceChildren();
+      count.textContent = 'The search index could not be loaded.';
+    }
+  };
+
+  button.addEventListener('click', open);
+  dialog.querySelector('.finder__close')!.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', (event) => {
+    const target = event.target as HTMLElement;
+    if (target === dialog || target.closest('a')) dialog.close();
+  });
+  dialog.addEventListener('close', () => button.focus());
+  field.addEventListener('input', search);
+  dialog.addEventListener('keydown', (event) => {
+    const links = [...list.querySelectorAll('a')];
+    const at = links.indexOf(document.activeElement as HTMLAnchorElement);
+    if (event.key === 'ArrowDown' && links.length) links[Math.min(at + 1, links.length - 1)]!.focus();
+    else if (event.key === 'ArrowUp' && at >= 0) (links[at - 1] ?? field).focus();
+    else if (event.key === 'Enter' && document.activeElement === field && links[0]) links[0].click();
+    else return;
+    event.preventDefault();
+  });
+  document.addEventListener('keydown', (event) => {
+    const typing = (event.target as HTMLElement).closest?.('input, textarea, select, [contenteditable]');
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    const wanted = (event.key === '/' && plain && !typing) || (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey));
+    if (!wanted) return;
+    event.preventDefault();
+    open();
+  });
+</script>

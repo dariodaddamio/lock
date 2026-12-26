@@ -1,0 +1,123 @@
+---
+title: Make locks hold for a whole team
+description: Share the hooks, run the check in CI, and let a code owner review each approval.
+---
+
+import Flow from 'docs-theme/Flow.astro';
+
+The checks on a laptop can be skipped: a clone may never have run `lock install`, and `git commit --no-verify` skips the commit check. CI runs its own copy of Lock on the commits themselves.
+
+<Flow
+  label="A locked change on its way to the main branch"
+  steps={[
+    { title: 'Pull request', text: 'It changes locked text.' },
+    { title: 'Check in CI', text: 'Looks for an approval of each change.', exit: { title: 'Failed', text: 'Approve the change, or take its commit out.' } },
+    { title: 'Code owner', text: 'Reviews each new file in `.locks/`.', exit: { title: 'Sent back', text: 'Nobody remembers giving this approval.' } },
+    { title: 'Merged', text: 'The new text is now the locked text.', main: true },
+  ]}
+/>
+
+## 1. Share the hooks
+
+Commit `.claude/settings.json`, `.codex/hooks.json` and `.cursor/hooks.json`. Then each person runs this once in their clone:
+
+```sh title="In each clone"
+lock install
+lock doctor
+```
+
+In a JavaScript project, a `prepare` script can add the commit check on each `npm install`. Add it only when everybody has `lock` on their PATH, build servers included, because `npm install` fails without it.
+
+```json title="package.json"
+{ "scripts": { "prepare": "lock install" } }
+```
+
+Until a teammate installs Lock, this is what they see:
+
+| Where | Without `lock` on the PATH |
+| --- | --- |
+| Claude Code | Each tool call is blocked, with a link to this project. |
+| Cursor | Each call is blocked. On Windows the message only says that `lock` is not recognized. |
+| Codex | The call runs. The commit check or CI catches the change. |
+| `git commit`, after an earlier `lock install` | The commit is refused with `lock is not installed`. |
+
+## 2. Run the check in CI
+
+```yaml title=".github/workflows/locks.yml"
+name: Locks
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  locks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dariodaddamio/lock@v0.4.0
+```
+
+The action downloads the release named by its tag, compares it with `SHA256SUMS`, and runs `lock check --base`. It needs the whole history (`fetch-depth: 0`) to find where the branch started and to see whether an approval was used before. Without it, the check fails and says so.
+
+| Input | Default | What it sets |
+| --- | --- | --- |
+| `version` | The tag after `@` | The release to download. Set it if you pin the action to a commit or a branch. |
+| `base` | On a pull request, its base branch. On a push, the commit before it. For a new branch, the default branch. | The ref to compare with. The check starts where the two histories split. |
+
+Then make the `locks` job a required status check in the branch protection rule for your main branch. Without that, a pull request can be merged while the check fails.
+
+## 3. Review each approval
+
+An approval is a plain file, so a process that Lock does not see could write one. A code owner can catch it. In the same branch protection rule, turn on:
+
+- **Require a pull request before merging**, which stops direct pushes
+- **Require review from Code Owners**
+- **Do not allow bypassing the above settings**, so that it holds for administrators too
+
+```text title=".github/CODEOWNERS"
+/.locks/                 @your-handle
+/.claude/settings.json   @your-handle
+/.codex/hooks.json       @your-handle
+/.cursor/hooks.json      @your-handle
+/.github/workflows/      @your-handle
+```
+
+The hook files and workflows are on the list because a change to them can turn the checks off.
+
+An approval names the file, the lock, who approved it, when, and the `--reason`. It holds fingerprints and not the text, so read the changed lines in the diff. The name comes from the Git configuration of one machine and does not prove who approved. If you did not expect the change, ask that person.
+
+## When the check fails
+
+```text title="From the job"
+Lock: 1 locked change has no approval:
+  src/pricing.ts  "pricing-copy"  1 line changed (commit 0bdbb7ddbc)
+The change is committed already. Approve it in your own terminal with
+`lock approve --base origin/main pricing-copy`, then commit the new approval.
+```
+
+If you want the change, approve it and add the approval in a new commit. If your workflow sets `base`, use that ref in place of `origin/main`.
+
+```sh title="On the pull request's branch"
+git fetch origin
+lock approve --base origin/main
+git status -uall
+git add -- .locks/approvals/<approval-file>.json
+git commit -m "Approve the new tagline"
+git push
+```
+
+The check looks at each commit of the branch. When three commits changed one lock, you approve three changes.
+
+If you do not want the change, take its commit out, for example with `git rebase -i`, and force-push the branch. A new commit that restores the text is not enough, because the text that nobody approved would stay in the history. If you cannot force-push, approve both changes, the one away from the locked text and the one back.
+
+If you approved the change and the check still fails, the approval may be [used up](/using/#how-long-an-approval-lasts).
+
+### After a push to the main branch
+
+The job compared the push with the commit before it. The next push is compared with the commit that is there now, so from then on the unapproved text counts as locked and no later check reports it. To keep it, run the command that the job printed and commit the approval, so that the record exists. If you do not want it, restore the old text, run `lock approve`, and commit both.
+
+## Update for everybody at once
+
+Update `lock` on each machine and in CI before you commit the first approval from version 0.4.0. Version 0.3.6 and older cannot read it. They refuse the edit or the commit and name a file that ends in `update-lock-to-read.json`. Approvals from older versions stay valid.

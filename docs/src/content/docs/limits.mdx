@@ -1,0 +1,96 @@
+---
+title: What can still change locked text
+description: Lock checks an agent's tool calls. A process that no tool call covers can write to any file that you can write to, and the commit check or CI has to catch it.
+---
+
+## The gaps, and what catches each one
+
+An edit is stopped before it is written. A shell command is checked after it ran, so until then the file holds the changed text. These cases remain:
+
+| What changes the text | Stopped at once | Commit check | CI and review |
+| --- | --- | --- | --- |
+| [A process that outlives the agent's turn](#caught-at-the-commit) | No | Yes | Yes |
+| [An agent without working hooks](#caught-at-the-commit) | No | Yes | Yes |
+| [A commit with `--no-verify`, or in a clone without the commit check](#caught-only-in-ci-or-in-review) | An agent's own is undone. Yours is not. | No | Yes |
+| [Another program named `lock`](#caught-only-in-ci-or-in-review) | No | No | Yes |
+| [A push inside an agent's command](#caught-only-in-ci-or-in-review) | The local commit is undone, the push is not. | No | In a pull request, yes. With a forged approval, only by a code owner. |
+| [A forged approval](#caught-only-in-ci-or-in-review) | During a tool call | No | Only by a code owner |
+
+[Team and CI](/team/) sets up the last column. What this page says about how Codex and Cursor treat a hook comes from comments in Lock's source. It was not checked against a running Codex or Cursor.
+
+## When a change got through
+
+`lock` puts text back after a command ends, so look at the file again first. If the change is still there, run `lock doctor`, and ask the agent to change the locked text with its edit tool. If that edit goes through, these are the usual causes:
+
+| Cause | What to do |
+| --- | --- |
+| Codex or Cursor was already running when you ran `lock install` | Restart it. Until then only the commit check stops its edits. |
+| The agent does not find `lock` | Start it from a shell where `lock --version` works. |
+| The agent does not trust the folder or the hooks yet | [Let it run the hooks](/get-started/#3-let-the-agent-run-the-hooks). |
+| Git ignores the hook files, so a teammate does not have them | Add `!.claude/` and `!.claude/settings.json` to `.gitignore`, and the same for the other agents, and commit the files. |
+| The file type cannot hold markers | [Lock the whole file](/using/#lock-text). |
+
+## When a commit is still refused
+
+| Cause | What to do |
+| --- | --- |
+| The approval is not staged | Find it with `git status -uall` and add it by name. |
+| The text changed after you approved it | Run `lock approve` again. An approval covers one exact change. |
+| An earlier commit of the branch changed the lock too | Approve the commit that the check names. See [Team and CI](/team/#when-the-check-fails). |
+| The approval is used up, because an earlier commit contains it | Run `lock approve` again for the new change. |
+| The message names a file that ends in `update-lock-to-read.json` | Run `lock update`, or the installer if your version is older than 0.3.6. |
+
+## Caught at the commit
+
+**A leftover process.** A process that an agent started and that runs on after the turn can still change a locked file. The next tool call takes the changed file as its starting point, so Lock does not put it back. You cannot commit it until you approve it. The same is true for a change that another hook makes between two tool calls.
+
+**An agent without working hooks.** This is an agent that Lock does not support, or a clone where the hooks do not run. Codex belongs here in three cases: it lets a call through when its hook fails, when `lock` is not installed, and when the hooks changed and you have not reviewed them yet.
+
+**A command that changes another repository.** Lock checks the repository in which a command starts. Outside every repository, it checks the project that the agent names, if it names one. A change to a second repository is found by the commit check there.
+
+**A failed command in Codex.** Codex does not report a failed call, so Lock checks it when the turn ends.
+
+**An attack on Lock's own copies.** While a command runs, Lock keeps copies in the Git directory and a fingerprint of each in your system's temp folder. When the two do not match, it undoes commits that no approval covers, drops approvals that are not committed, and puts locked text back to the last commit. That includes your own approved change if you had not committed it, and `lock approve` offers it to you again. A command that rewrites or deletes both is not caught when it runs.
+
+## Caught only in CI or in review
+
+**A skipped commit check.** When an agent uses `git commit --no-verify`, Lock undoes the commit afterwards. When you do it, or when a clone never ran `lock install`, only CI finds it.
+
+**Another program named `lock`.** The hooks run whichever `lock` comes first on the PATH. If an agent puts another program with that name before it, that program can let every change through. `lock doctor` prints the path of the one that your shell runs. CI downloads its own.
+
+**A push inside an agent's command.** The pushed commit stays on the remote. Without an approval, the [required check](/team/#2-run-the-check-in-ci) keeps the pull request from being merged. With a forged one, CI trusts the file, and only a [code owner](/team/#3-review-each-approval) can stop it. A push straight to an unprotected branch lands in both cases, so stop direct pushes to your main branch.
+
+**A forged approval.** Lock deletes an approval that appears during a tool call. If the same call commits it, Lock undoes the commit, unless a person gave that approval in this clone or it was fetched from a remote branch. Git's reflog says what was fetched. Without a reflog, Lock trusts only the remote branches that it found when it first ran in the clone, and tells you to run the command yourself or to turn reflogs on with `git config core.logAllRefUpdates true`. These are not caught: a leftover process that writes an approval, or that fakes a terminal and runs `lock approve`, and an agent that sends an approval through a remote branch or fakes one in the Git directory. The commit check and CI accept such an approval, because it looks like yours. A code owner can catch it by asking the person whose name is in it.
+
+## Allowed on purpose
+
+- **Going back to the last commit.** `git checkout` or `git stash` can return locked text to its committed state, so an agent can discard your uncommitted edit, as in any other file.
+- **Commits that you fetch.** When an agent pulls, Lock compares the text before and after. If somebody changed locked text in one commit and took it back in a later one, the pull is kept. CI checks each commit of a pull request.
+- **A merge or rebase that stopped on a conflict.** While one is in progress from before the tool call, Lock does not undo changes to locked text, and the commit check judges the result. It still puts back a changed hook, removes an approval that no person gave, and undoes a commit with a locked change that nobody approved. If the merge stops during the agent's own command, Lock puts the locked files back and you resolve the conflict.
+- **Hooks that Git updates.** When `core.hooksPath` points to a folder in the repository, such as `.githooks`, a pull, checkout or merge may change the hooks to what the new `HEAD` holds. The pre-commit hook may change this way as long as it keeps the check. So an agent that commits a changed hook with `--no-verify` keeps it. You see it in the pull request, and CI still checks the locked text.
+
+## When Lock cannot tell
+
+It refuses or puts back what it cannot check, and says why.
+
+| Situation | What happens | What you do |
+| --- | --- | --- |
+| Git cannot read a file or a commit | The check fails, and agent commands do not start. | `git fsck` shows what is missing. |
+| A commit has broken markers or a broken `.locks/files.json` | `lock check --base` cannot check it, also when a later commit repairs it. | Combine the two commits, for example with `git rebase -i`. |
+| A file name in `.locks/` is not valid UTF-8 | The check and agent commands stop. | Rename the file. |
+| The clone does not have the whole history | A commit that needs an approval is refused. Others pass. | `git fetch --unshallow` |
+| A check after a command fails | Lock goes back to the commit from before the command. If that fails too, no agent command starts until the check works. | The message names the files to delete if you want to give up on it. |
+| Lock cannot undo a commit, for example on a branch without a common history or one that was there before the agent checked it out | The commit stays. Agents cannot commit on top of it or take its locked text. | You can approve it with `lock approve --base`. |
+
+## Tools that get in the way
+
+**Husky 9.** `lock install` puts its check first in `.husky/pre-commit`. Commit that file. If you put `lock check --staged` there yourself, only comments and `set -e` may come before it.
+
+- Run `npx husky`, or the install command of your package manager, once yourself in each clone, and again when a new version of Husky generates other files. Lock undoes this setup when an agent runs it. After that, an agent can install packages.
+- `lock doctor` knows the files of Husky 9.0.1 to 9.1.7 and reports others as not verified.
+- An agent can edit the scripts in `.husky`, but not the check in `pre-commit` or anything before it, and not `~/.config/husky/init.sh`, because `HUSKY=0` in it turns all hooks off.
+- Husky looks for commands in `node_modules/.bin` first. A package that installs a command named `lock` there replaces the commit check. CI is not affected.
+
+**Claude Code hooks that answer prompts.** When Lock finds a `PermissionRequest` hook for edit tools in your settings or plugins, it refuses the edit instead of asking, and you use `lock approve`. An agent cannot add such a hook. A program that starts Claude Code and answers its prompts through a callback is not visible to Lock.
+
+**Another agent.** Lock can support an agent that runs a hook before and after each tool call. [Open an issue](https://github.com/dariodaddamio/lock/issues/new?template=agent.yml) with an example of the JSON that it sends to its hooks.

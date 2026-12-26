@@ -1,0 +1,132 @@
+---
+import Icon from './Icon.astro';
+
+const { hasSidebar, siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<div class="layout">
+  {
+    hasSidebar && (
+      <>
+        <nav id="pages" class="pages" aria-label="Pages">
+          <div class="pages__top">
+            <a class="brand" href={siteTitleHref}>
+              {siteTitle}
+            </a>
+            <button type="button" class="icon-button pages__close" aria-label="Close the pages">
+              <Icon name="close" />
+            </button>
+          </div>
+          <slot name="sidebar" />
+        </nav>
+        <div class="backdrop" />
+      </>
+    )
+  }
+  <div class="inset">
+    <header class="bar">
+      {
+        hasSidebar && (
+          <button
+            type="button"
+            class="icon-button pages-toggle"
+            aria-label="Show or hide the pages"
+            aria-controls="pages"
+            aria-expanded="true"
+          >
+            <Icon name="panel" />
+          </button>
+        )
+      }
+      <slot name="header" />
+    </header>
+    <slot />
+  </div>
+</div>
+<noscript><style>.pages{display:block !important;position:static !important}.pages-toggle,.pages__close,.search,.theme{display:none !important}.layout{display:block !important}</style></noscript>
+
+<script>
+  const root = document.documentElement;
+  const wide = matchMedia('(min-width: 45.0625rem)');
+  const pages = document.getElementById('pages');
+  const inset = document.querySelector<HTMLElement>('.inset');
+  const toggle = document.querySelector<HTMLButtonElement>('.pages-toggle');
+  if (pages && inset && toggle) {
+    const shown = () => (wide.matches ? root.dataset.pages !== 'hidden' : root.dataset.pages === 'open');
+    const sync = () => {
+      toggle.setAttribute('aria-expanded', String(shown()));
+      inset.inert = !wide.matches && shown();
+    };
+    const close = () => {
+      if (wide.matches || !shown()) return;
+      delete root.dataset.pages;
+      sync();
+      toggle.focus();
+    };
+    toggle.addEventListener('click', () => {
+      if (wide.matches) {
+        if (shown()) root.dataset.pages = 'hidden';
+        else delete root.dataset.pages;
+        try {
+          sessionStorage.setItem('docs-pages', root.dataset.pages ?? '');
+        } catch {}
+        sync();
+        return;
+      }
+      root.dataset.pages = 'open';
+      sync();
+      (pages.querySelector<HTMLElement>('[aria-current]') ?? pages.querySelector('a'))?.focus();
+    });
+    pages.querySelector('.pages__close')?.addEventListener('click', close);
+    document.querySelector('.backdrop')?.addEventListener('click', close);
+    document.addEventListener('keydown', (event) => event.key === 'Escape' && close());
+    wide.addEventListener('change', () => {
+      if (root.dataset.pages === 'open') delete root.dataset.pages;
+      sync();
+    });
+    sync();
+    const current = pages.querySelector('[aria-current]');
+    if (current && current.getBoundingClientRect().bottom > innerHeight) current.scrollIntoView({ block: 'center' });
+  }
+
+  for (const pre of document.querySelectorAll('main pre')) {
+    const button = document.createElement('button');
+    const caption = pre.parentElement?.querySelector(':scope > figcaption');
+    const label = `Copy${caption ? `: ${caption.textContent}` : ' this block'}`;
+    button.type = 'button';
+    button.className = 'icon-button copy';
+    button.setAttribute('aria-label', label);
+    button.append(document.querySelector<HTMLTemplateElement>('#copy-icon')!.content.cloneNode(true));
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(pre.textContent ?? '');
+        button.dataset.done = '';
+        button.setAttribute('aria-label', 'Copied');
+      } catch {
+        button.setAttribute('aria-label', 'Copying failed');
+      }
+      setTimeout(() => {
+        delete button.dataset.done;
+        button.setAttribute('aria-label', label);
+      }, 2000);
+    });
+    if (caption) caption.append(button);
+    else {
+      const box = document.createElement('div');
+      box.className = 'code';
+      pre.replaceWith(box);
+      box.append(pre, button);
+    }
+  }
+
+  // A table or code block that scrolls sideways has to be reachable with the keyboard.
+  const watch = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      target.toggleAttribute('data-scrolls', target.scrollWidth > target.clientWidth + 1);
+      if (target.hasAttribute('data-scrolls')) target.setAttribute('tabindex', '0');
+      else target.removeAttribute('tabindex');
+    }
+  });
+  for (const box of document.querySelectorAll('main pre, main .table')) watch.observe(box);
+</script>
+<template id="copy-icon"><Icon name="copy" /><Icon name="done" /></template>

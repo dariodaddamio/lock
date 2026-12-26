@@ -1,0 +1,4 @@
+<div class="columns">
+  <slot />
+  {Astro.locals.starlightRoute.toc && <aside class="contents"><slot name="right-sidebar" /></aside>}
+</div>
