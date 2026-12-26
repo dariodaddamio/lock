@@ -12,12 +12,16 @@
 //! ends, or when the agent's turn ends.
 //!
 //! The copies sit in the git directory, which the call can write. So each copy has a
-//! seal, a fingerprint of all of its files, kept outside the repository. A copy whose
+//! seal, a fingerprint of its manifest, kept outside the repository. All copies of one call
+//! are in one file, because writing a file is slow on Windows, and the manifest has the
+//! fingerprint of each. So the check after a call opens that file only when something changed,
+//! and it takes nothing from it that is not what it was. A copy whose
 //! seal does not match, or that lost its seal or its files, tells lock nothing it can
 //! trust: lock then puts locked text back to the last commit and drops open in-chat
 //! tickets instead of judging the call against the copy.
 
 use crate::ask;
+use crate::direct::{self, Settings as GitSettings, at_once};
 use crate::guard;
 use crate::head;
 use crate::history::Branch;
@@ -39,7 +43,8 @@ use crate::repo::{
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::cell::{Cell, OnceCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -52,6 +57,9 @@ const STALE_SECONDS: u64 = 6 * 60 * 60;
 /// minutes), so a foreground snapshot older than this belongs to a call that ended.
 const FOREGROUND_SECONDS: u64 = 30 * 60;
 const MANIFEST: &str = "manifest.json";
+/// The copies, one after another. The manifest says where each one starts, how long it is, and
+/// its fingerprint.
+const COPIES: &str = "copies";
 const INDEX: &str = "index";
 /// Agents running at once in one repository queue here; each check holds the lock briefly.
 /// It stays under the hook's own watchdog (`hook::WATCHDOG_SECONDS`), so a check that
@@ -85,7 +93,7 @@ pub fn synchronize(root: &Path) -> Result<File, String> {
                          run it again"
                     ));
                 }
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(Duration::from_millis(2));
             }
             Err(error) => return Err(format!("could not synchronize locked snapshots: {error}")),
         }
@@ -177,9 +185,12 @@ fn walk(root: &Path, dir: &str, found: &mut Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-fn pre_commit_script(root: &Path) -> (String, bool) {
-    let hooks = git_text(root, &["rev-parse", "--git-path", "hooks"])
-        .unwrap_or_else(|_| ".git/hooks".into());
+fn pre_commit_script(root: &Path, settings: Option<&GitSettings>) -> (String, bool) {
+    let hooks = settings.and_then(|settings| direct::hooks_folder(root, settings));
+    let hooks = hooks.unwrap_or_else(|| {
+        git_text(root, &["rev-parse", "--git-path", "hooks"])
+            .unwrap_or_else(|_| ".git/hooks".into())
+    });
     let hooks = PathBuf::from(slash(&hooks));
     let husky = husky_scripts(&root.join(&hooks)).is_some();
     let script = if husky {
@@ -238,15 +249,15 @@ fn whole_locks(root: &Path, head: Option<&str>) -> Result<Vec<String>, String> {
     }
 }
 
-/// Every file whose change lock must check after a command. `worktree` lists the
-/// files in the working tree that mention a marker.
+/// Every file whose change lock must check after a command. `marked` lists the files that
+/// mention a marker in the working tree, the index, or HEAD.
 fn watched(
     root: &Path,
     pre_commit: &str,
-    worktree: &[String],
+    marked: Vec<String>,
     head: Option<&str>,
 ) -> Result<Vec<String>, String> {
-    let mut paths = View::marked_anywhere(root, worktree, head)?;
+    let mut paths = marked;
     paths.extend(whole_locks(root, head)?);
     walk(root, ".locks", &mut paths)?;
     paths.extend(HOOK_CONFIGS.map(String::from));
@@ -299,47 +310,79 @@ fn collect(dir: &Path, skip: Option<&Path>, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The fingerprint of every file in a snapshot except the index, which decides nothing, or
-/// `None` when one cannot be read.
-fn seal(dir: &Path) -> Option<String> {
-    let mut names: Vec<_> = fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.file_name())
-        .filter(|name| name != INDEX)
-        .collect();
-    names.sort();
-    let mut digest = Sha256::new();
-    for name in names {
-        let bytes = fs::read(dir.join(&name)).ok()?;
-        digest.update(name.to_string_lossy().as_bytes());
-        digest.update([0]);
-        digest.update((bytes.len() as u64).to_le_bytes());
-        digest.update(&bytes);
+/// Every file in a snapshot except the index, which decides nothing, and the copies, which the
+/// manifest has the fingerprints of. `None` when one cannot be read.
+fn read_files(dir: &Path) -> Option<BTreeMap<String, Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(dir).ok()? {
+        let name = entry.ok()?.file_name().into_string().ok()?;
+        if name != INDEX && name != COPIES {
+            let bytes = crate::paths::read(dir.join(&name)).ok()?;
+            found.insert(name, bytes);
+        }
     }
-    Some(
-        digest
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
-    )
+    Some(found)
+}
+
+/// The fingerprint of the files in a snapshot.
+fn seal(files: &BTreeMap<String, Vec<u8>>) -> String {
+    let mut digest = Sha256::new();
+    for (name, bytes) in files {
+        seal_file(&mut digest, name, bytes);
+    }
+    hex(&digest.finalize())
+}
+
+fn seal_file(digest: &mut Sha256, name: &str, bytes: &[u8]) {
+    digest.update(name.as_bytes());
+    digest.update([0]);
+    digest.update((bytes.len() as u64).to_le_bytes());
+    digest.update(bytes);
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The files of a new copy, one after another, and where each one is.
+#[derive(Default)]
+struct Copies {
+    bytes: Vec<u8>,
+    places: Map<String, Value>,
+}
+
+impl Copies {
+    /// Adds a copy and returns its fingerprint.
+    fn add(&mut self, name: &str, bytes: &[u8]) -> Option<String> {
+        let print = fingerprint(Some(bytes));
+        let place = json!([self.bytes.len(), bytes.len(), print]);
+        self.places.insert(name.to_string(), place);
+        self.bytes.extend_from_slice(bytes);
+        print
+    }
+
+    /// Writes the copies and the manifest and seals them. The seal is made from what lock
+    /// meant to write. Reading the files again would be slow, and it would seal what another
+    /// process put in their place.
+    fn write(self, dir: &Path, manifest: &Value) -> Result<String, String> {
+        let manifest = format!("{manifest:#}\n").into_bytes();
+        for (name, bytes) in [(COPIES, &self.bytes), (MANIFEST, &manifest)] {
+            fs::write(dir.join(name), bytes)
+                .map_err(|error| format!("could not copy locked files: {error}"))?;
+        }
+        Ok(seal(&BTreeMap::from([(MANIFEST.to_string(), manifest)])))
+    }
 }
 
 /// The exact bytes of a file, fingerprinted. Unlike `regions::hash` it does not treat
 /// CRLF and LF alike, because a copy must match its file byte for byte.
 fn fingerprint(bytes: Option<&[u8]>) -> Option<String> {
-    bytes.map(|bytes| {
-        Sha256::digest(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
-    })
+    bytes.map(|bytes| hex(&Sha256::digest(bytes)))
 }
 
 /// A copy of the watched files that is made before the snapshot lock is taken, in a
 /// private folder under `runs`. Copying is the slow part of the check before a call:
-/// it asks git which files hold locks and reads every one. Doing it outside the lock
+/// it looks for the files that hold locks and reads every one. Doing it outside the lock
 /// lets other agents' checks run meanwhile. The copy becomes a snapshot only in
 /// `before`, under the lock, after it was checked against the files once more.
 pub struct Prepared {
@@ -373,14 +416,94 @@ const PREPARED_PREFIX: &str = ".prepared-";
 /// A private copy older than this belongs to a check that was killed before it ended.
 const PREPARED_STALE_SECONDS: u64 = 10 * 60;
 
-/// The files a copy lists, besides the watched ones: lock's own state and the hooks,
-/// and the lock configuration.
-fn listing(root: &Path, dirs: &[PathBuf], pre_commit: &str) -> Result<Vec<PathBuf>, String> {
-    let mut found = state_files(root, dirs, pre_commit);
+/// The files a copy lists, besides the watched ones: lock's own state and the hooks, given
+/// here, and the lock configuration.
+fn listing(root: &Path, mut state: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
     let mut locks = Vec::new();
     walk(root, ".locks", &mut locks)?;
-    found.extend(locks.iter().map(|path| root.join(path)));
-    Ok(found)
+    state.extend(locks.iter().map(|path| root.join(path)));
+    Ok(state)
+}
+
+/// What a copy holds besides the watched files. Reading it takes one thread about as long as
+/// the others look for the watched files.
+struct Beside {
+    /// See `inspect`.
+    suspects: Vec<String>,
+    /// Agent settings outside the repository, which decide whether lock runs at all.
+    external: Vec<(PathBuf, Option<Vec<u8>>)>,
+    /// lock's own state and the git hooks. No agent call may change them.
+    state: Vec<(PathBuf, Option<Vec<u8>>)>,
+    /// The local git configuration holds core.hooksPath; the global one is an external file.
+    configs: Vec<(PathBuf, Option<Vec<u8>>)>,
+    listed: Vec<PathBuf>,
+    links: Map<String, Value>,
+    hooks_paths: guard::HooksPaths,
+    owner: Option<Value>,
+}
+
+impl Beside {
+    fn read(
+        root: &Path,
+        dir: &Path,
+        settings: Option<&GitSettings>,
+        state_dirs: &[PathBuf],
+        pre_commit: &str,
+    ) -> Result<Beside, String> {
+        let suspects = inspect(root, SWEEP_PER_EVENT);
+        crate::trace::step("beside: inspected older snapshots");
+        let content = |path: PathBuf| {
+            let bytes = crate::paths::read(&path).ok();
+            (path, bytes)
+        };
+        let external: Vec<_> = guard::external()
+            .into_iter()
+            .map(|(path, _)| content(path))
+            .collect();
+        let state = state_files(root, state_dirs, pre_commit);
+        let listed = listing(root, state.clone())?;
+        let state: Vec<_> = state.into_iter().map(content).collect();
+        crate::trace::step("beside: read lock's own state");
+        let configs = config_files(root)
+            .into_iter()
+            .map(|path| read_disk(&path).map(|bytes| (path, bytes)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (from, to) = (git_dir(root).join("index"), dir.join(INDEX));
+        if from.exists() {
+            fs::hard_link(&from, &to)
+                .or_else(|_| fs::copy(&from, &to).map(|_| ()))
+                .map_err(|error| format!("could not copy the index: {error}"))?;
+        }
+        let git = git_dir(root);
+        let folders = [
+            root.join(APPROVALS),
+            git.join("hooks"),
+            git.join("lock").join("runs"),
+            common_dir(&git).join("lock"),
+        ];
+        let always: Vec<PathBuf> = HOOK_CONFIGS
+            .iter()
+            .chain([&pre_commit])
+            .map(|path| root.join(path))
+            .collect();
+        let paths = [&external, &state, &configs].into_iter().flatten();
+        let paths = paths.map(|(path, _)| path.as_path());
+        let more = [&listed, &always].into_iter().flatten().chain(&folders);
+        let links = links_among(root, paths.chain(more.map(PathBuf::as_path)));
+        crate::trace::step("beside: looked for links");
+        let beside = Beside {
+            suspects,
+            links,
+            hooks_paths: guard::hooks_paths(root, settings),
+            owner: crate::owner::current(),
+            external,
+            state,
+            configs,
+            listed,
+        };
+        crate::trace::step("beside: read settings and state");
+        Ok(beside)
+    }
 }
 
 /// Copies the watched files into a new private folder and seals the copy. Takes no
@@ -401,113 +524,128 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         listed: Vec::new(),
         unsupported: Vec::new(),
         seal: String::new(),
-        suspects: inspect(root, SWEEP_PER_EVENT),
+        suspects: Vec::new(),
         committed: false,
     };
-    crate::trace::step("prepare: inspected older snapshots");
     let dir = prepared.dir.clone();
+    let mut copies = Copies::default();
     let head = head::head(root)?;
-    let (pre_commit, husky) = pre_commit_script(root);
-    let worktree = View::marked_on_disk(root)?;
-    prepared.unsupported = unsupported_among(root, &worktree);
-    let watched = watched(root, &pre_commit, &worktree, head.as_deref())?;
-    note_clone(root)?;
-    crate::trace::step("prepare: listed watched files");
-    let contents: Vec<Option<Vec<u8>>> = watched
-        .iter()
-        .map(|path| read_disk(&root.join(path)))
-        .collect::<Result<_, _>>()?;
-    // One git process reads every watched file as HEAD has it.
-    let committed = match &head {
-        Some(commit) => View::Commit(commit.clone()).read_all(root, &watched)?,
-        None => vec![None; watched.len()],
+    // What lock cannot read itself, it asks git for.
+    let settings = GitSettings::from_files(root);
+    let (pre_commit, husky) = pre_commit_script(root, settings.as_ref());
+    let state_dirs = protected_dirs(root, settings.as_ref());
+    let index = index_state(root);
+    crate::trace::step("prepare: found the commit hook");
+    let settings = settings.as_ref();
+    let beside = || Beside::read(root, &dir, settings, &state_dirs, &pre_commit);
+    let (scan, beside) = std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().spawn_scoped(scope, beside);
+        let scan = direct::scan(root, settings, head.as_deref());
+        // Without a thread left, this one does the work.
+        let beside = match thread {
+            Ok(thread) => thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Err(_) => beside(),
+        };
+        (scan, beside)
+    });
+    let Beside {
+        suspects,
+        external: external_files,
+        state: state_contents,
+        configs: config_contents,
+        listed,
+        mut links,
+        hooks_paths: (local, global),
+        owner,
+    } = beside?;
+    prepared.suspects = suspects;
+    prepared.listed = listed;
+    crate::trace::step(match &scan {
+        Some(_) => "prepare: looked for markers",
+        None => "prepare: git has to look for markers",
+    });
+    let worktree = match &scan {
+        Some(scan) => scan.worktree.clone(),
+        None => View::marked_on_disk(root)?,
     };
+    prepared.unsupported = unsupported_among(root, &worktree);
+    let marked = match &scan {
+        Some(scan) => [worktree, scan.committed.clone()].concat(),
+        None => View::marked_anywhere(root, &worktree, head.as_deref())?,
+    };
+    let watched = watched(root, &pre_commit, marked, head.as_deref())?;
+    note_clone(root)?;
+    let read = |path: &String| scan.as_ref().and_then(|scan| scan.contents.get(path));
+    let contents: Vec<Option<Vec<u8>>> = at_once(&watched, |path| match read(path) {
+        Some(bytes) => Ok(Some(bytes.clone())),
+        None => read_disk(&root.join(path)),
+    })
+    .into_iter()
+    .collect::<Result<_, _>>()?;
+    crate::trace::step("prepare: read watched files");
+    // The check after the call compares with HEAD, so git has to have it. This says before
+    // the call what is damaged.
+    if let Some(commit) = &head
+        && !scan.as_ref().is_some_and(|scan| scan.keeps(&watched))
+    {
+        View::Commit(commit.clone()).read_all(root, &watched)?;
+    }
+    crate::trace::step("prepare: found the watched files in HEAD");
+    // Each file that is there gets a real copy, also when HEAD has the same content: the call
+    // can destroy what git has, or keep git from starting.
     let mut files = Map::new();
     let mut hashes = Map::new();
-    for (index, ((path, bytes), at_head)) in
-        watched.iter().zip(&contents).zip(&committed).enumerate()
-    {
-        let entry = match bytes {
-            Some(bytes) if at_head.as_ref() == Some(bytes) => json!("HEAD"),
+    for (index, (path, bytes)) in watched.iter().zip(&contents).enumerate() {
+        let (entry, print) = match bytes {
             Some(bytes) => {
                 let name = index.to_string();
-                fs::write(dir.join(&name), bytes)
-                    .map_err(|error| format!("could not copy {path}: {error}"))?;
-                json!(name)
+                let print = copies.add(&name, bytes);
+                (json!(name), print)
             }
-            None => Value::Null,
+            None => (Value::Null, None),
         };
-        let print = fingerprint(bytes.as_deref());
         hashes.insert(path.clone(), json!(print));
         prepared.sources.push((root.join(path), print));
         files.insert(path.clone(), entry);
     }
-    crate::trace::step("prepare: copied watched files");
-    // Agent settings outside the repository, and core.hooksPath, which decide
-    // whether lock runs at all.
     let mut external = Map::new();
-    for (index, (path, _)) in guard::external().into_iter().enumerate() {
-        let bytes = fs::read(&path).ok();
-        let entry = match &bytes {
+    for (index, (path, bytes)) in external_files.into_iter().enumerate() {
+        let (entry, print) = match &bytes {
             Some(bytes) => {
                 let name = format!("external-{index}");
-                fs::write(dir.join(&name), bytes)
-                    .map_err(|error| format!("could not copy {}: {error}", path.display()))?;
-                json!(name)
+                let print = copies.add(&name, bytes);
+                (json!(name), print)
             }
-            None => Value::Null,
+            None => (Value::Null, None),
         };
-        prepared
-            .sources
-            .push((path.clone(), fingerprint(bytes.as_deref())));
         external.insert(path.to_string_lossy().into_owned(), entry);
+        prepared.sources.push((path, print));
     }
-    // lock's own state and the git hooks. No agent call may change them.
-    let state_dirs = protected_dirs(root);
     let mut state = Map::new();
-    for (index, path) in state_files(root, &state_dirs, &pre_commit)
-        .into_iter()
-        .enumerate()
-    {
-        let bytes = fs::read(&path).ok();
-        prepared
-            .sources
-            .push((path.clone(), fingerprint(bytes.as_deref())));
-        let Some(bytes) = bytes else {
-            continue;
-        };
-        let name = format!("state-{index}");
-        fs::write(dir.join(&name), bytes)
-            .map_err(|error| format!("could not copy {}: {error}", path.display()))?;
-        state.insert(path.to_string_lossy().into_owned(), json!(name));
+    for (index, (path, bytes)) in state_contents.into_iter().enumerate() {
+        let mut print = None;
+        if let Some(bytes) = bytes {
+            let name = format!("state-{index}");
+            print = copies.add(&name, &bytes);
+            state.insert(path.to_string_lossy().into_owned(), json!(name));
+        }
+        prepared.sources.push((path, print));
     }
-    // The local git configuration holds core.hooksPath; the global one is an
-    // external file above.
     let mut configs = Map::new();
-    for (index, path) in config_files(root).into_iter().enumerate() {
-        let bytes = read_disk(&path)?;
-        let entry = match &bytes {
+    for (index, (path, bytes)) in config_contents.into_iter().enumerate() {
+        let (entry, print) = match &bytes {
             Some(bytes) => {
                 let name = format!("config-{index}");
-                fs::write(dir.join(&name), bytes)
-                    .map_err(|error| format!("could not copy {}: {error}", path.display()))?;
-                json!(name)
+                let print = copies.add(&name, bytes);
+                (json!(name), print)
             }
-            None => Value::Null,
+            None => (Value::Null, None),
         };
         configs.insert(path.to_string_lossy().into_owned(), entry);
-        prepared.sources.push((path, fingerprint(bytes.as_deref())));
+        prepared.sources.push((path, print));
     }
-    let index = index_state(root);
-    let (from, to) = (git_dir(root).join("index"), dir.join(INDEX));
-    if from.exists() {
-        fs::hard_link(&from, &to)
-            .or_else(|_| fs::copy(&from, &to).map(|_| ()))
-            .map_err(|error| format!("could not copy the index: {error}"))?;
-    }
-    prepared.listed = listing(root, &state_dirs, &pre_commit)?;
-    crate::trace::step("prepare: copied settings and state");
-    let (local, global) = guard::hooks_paths(root);
     let commit_hook = root.join(&pre_commit);
     let executable: Vec<String> = state
         .keys()
@@ -516,17 +654,23 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         .filter(|path| is_executable(path))
         .map(|path| path.to_string_lossy().into_owned())
         .collect();
-    let git = git_dir(root);
-    let folders = [
-        root.join(APPROVALS),
-        git.join("hooks"),
-        git.join("lock").join("runs"),
-        common_dir(&git).join("lock"),
-    ];
-    let paths = || prepared.sources.iter().map(|(path, _)| path.as_path());
-    let links = links_among(root, paths().chain(folders.iter().map(PathBuf::as_path)));
-    let shared: Map<String, Value> = paths()
-        .filter_map(|path| Some((path.to_string_lossy().into_owned(), json!(shared_id(path)?))))
+    // The scan follows no link, so a file that it read has none on the way to it.
+    // The files that are always watched were looked at with the settings.
+    let unseen = watched
+        .iter()
+        .filter(|path| read(path).is_none() && !HOOK_CONFIGS.contains(&path.as_str()))
+        .filter(|path| **path != pre_commit)
+        .map(|path| root.join(path));
+    let unseen: Vec<PathBuf> = unseen
+        .filter(|path| !prepared.listed.contains(path))
+        .collect();
+    links.extend(links_among(root, unseen.iter().map(PathBuf::as_path)));
+    let shared: Map<String, Value> = prepared
+        .sources
+        .iter()
+        .filter_map(|(path, _)| {
+            Some((path.to_string_lossy().into_owned(), json!(shared_id(path)?)))
+        })
         .collect();
     let manifest = json!({
         "session": session,
@@ -548,20 +692,21 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         "hooksPath": [local, global],
         "askedBy": crate::card::requester().0,
         "agentSays": crate::card::requester().1,
-        "owner": crate::owner::current(),
+        "owner": owner,
         "inProgress": in_progress(root),
         "index": index,
         "branch": head::branch(root),
         "executable": executable,
         "links": links,
         "shared": shared,
+        "copies": copies.places,
     });
-    fs::write(dir.join(MANIFEST), format!("{manifest:#}\n"))
-        .map_err(|error| format!("could not copy locked files: {error}"))?;
+    crate::trace::step("prepare: described the copy");
+    prepared.seal = copies.write(&dir, &manifest)?;
     if let Value::Object(manifest) = manifest {
         prepared.manifest = manifest;
     }
-    prepared.seal = seal(&dir).ok_or("could not seal the copy of locked files")?;
+    crate::trace::step("prepare: wrote and sealed the copy");
     Ok(prepared)
 }
 
@@ -576,13 +721,31 @@ impl Prepared {
         let pre_commit = field("preCommit")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        self.sources
-            .iter()
-            .all(|(path, print)| fingerprint(fs::read(path).ok().as_deref()) == *print)
+        let listed = || {
+            let settings = GitSettings::from_files(root);
+            let dirs = protected_dirs(root, settings.as_ref());
+            listing(root, state_files(root, &dirs, pre_commit)).as_ref() == Ok(&self.listed)
+        };
+        let same = || {
+            at_once(&self.sources, |(path, print)| {
+                fingerprint(crate::paths::read(path).ok().as_deref()) == *print
+            })
+            .into_iter()
+            .all(|same| same)
+        };
+        // On Windows each of the two waits for the disk most of the time.
+        let unchanged = std::thread::scope(|scope| {
+            let thread = std::thread::Builder::new().spawn_scoped(scope, listed);
+            let same = same();
+            match thread {
+                Ok(thread) => same && thread.join().unwrap_or(false),
+                Err(_) => same && listed(),
+            }
+        });
+        unchanged
             && head::head(root).is_ok_and(|head| field("head") == Some(&json!(head)))
             && field("inProgress") == Some(&json!(in_progress(root)))
             && field("index") == Some(&json!(index_state(root)))
-            && listing(root, &protected_dirs(root), pre_commit).as_ref() == Ok(&self.listed)
     }
 
     /// Turns the copy into the snapshot `name`: names it and keeps its seal outside the
@@ -705,6 +868,7 @@ pub fn before(
         Found::Missing => {}
     }
     remove_abandoned_copies(root);
+    crate::trace::step("before: settled earlier calls");
     let ready = ready.filter(Prepared::current);
     crate::trace::step(if ready.is_some() {
         "before: copy made before the lock is current"
@@ -723,12 +887,76 @@ pub fn before(
 struct Snapshot {
     dir: PathBuf,
     manifest: Value,
+    /// Its files as they were when the seal was checked, so nothing that is put in their place
+    /// later counts. Empty in a snapshot that was only loaded.
+    kept: BTreeMap<String, Vec<u8>>,
+    /// The file with the copies, read when the first one is needed.
+    copies: OnceCell<Vec<u8>>,
+    /// Whether a copy was not what the manifest says. Then the call changed it, and the
+    /// snapshot counts as broken.
+    spoiled: Cell<bool>,
 }
 
 impl Snapshot {
     fn load(dir: PathBuf) -> Option<Snapshot> {
-        let manifest = serde_json::from_slice(&fs::read(dir.join(MANIFEST)).ok()?).ok()?;
-        Some(Snapshot { dir, manifest })
+        let manifest =
+            serde_json::from_slice(&crate::paths::read(dir.join(MANIFEST)).ok()?).ok()?;
+        Some(Snapshot::new(dir, manifest, BTreeMap::new()))
+    }
+
+    fn new(dir: PathBuf, manifest: Value, kept: BTreeMap<String, Vec<u8>>) -> Snapshot {
+        Snapshot {
+            dir,
+            manifest,
+            kept,
+            copies: OnceCell::new(),
+            spoiled: Cell::new(false),
+        }
+    }
+
+    /// Where a copy is, and its fingerprint. `None` for one that has a file of its own: it was
+    /// added while the call ran, or an older lock made it.
+    fn place(&self, name: &str) -> Option<&Value> {
+        self.manifest.get("copies")?.get(name)
+    }
+
+    /// Whether these bytes are the ones of the copy with this name.
+    fn has(&self, name: &str, bytes: &[u8]) -> bool {
+        match self.place(name) {
+            Some(place) => {
+                place.get(2).and_then(Value::as_str) == fingerprint(Some(bytes)).as_deref()
+            }
+            None => self.kept.get(name).is_some_and(|kept| kept == bytes),
+        }
+    }
+
+    /// The copy with this name. An error when it is not what lock wrote.
+    fn copy(&self, name: &str) -> Result<&[u8], String> {
+        let Some(place) = self.place(name) else {
+            let kept = self.kept.get(name).map(Vec::as_slice);
+            return kept.ok_or_else(|| format!("the snapshot has no copy {name}"));
+        };
+        let all = self
+            .copies
+            .get_or_init(|| crate::paths::read(self.dir.join(COPIES)).unwrap_or_default());
+        let number = |at: usize| usize::try_from(place.get(at)?.as_u64()?).ok();
+        let part = || {
+            let from = number(0)?;
+            all.get(from..from.checked_add(number(1)?)?)
+        };
+        part().filter(|bytes| self.has(name, bytes)).ok_or_else(|| {
+            self.spoiled.set(true);
+            "the call changed the copies that lock made before it".to_string()
+        })
+    }
+
+    /// Adds a copy, which counts when `save` seals it.
+    fn add_copy(&mut self, name: &str, bytes: &[u8]) -> bool {
+        let written = fs::write(self.dir.join(name), bytes).is_ok();
+        if written {
+            self.kept.insert(name.to_string(), bytes.to_vec());
+        }
+        written
     }
 
     fn field(&self, name: &str) -> Option<&str> {
@@ -756,8 +984,8 @@ impl Snapshot {
     }
 
     /// `None` when the file was not watched; `Some(None)` when it did not exist.
-    /// A `"HEAD"` entry means the file matched the snapshot's commit, so the bytes
-    /// come from that commit instead of a copy.
+    /// A `"HEAD"` entry is one of an older lock: the file matched the snapshot's commit, so
+    /// the bytes come from that commit instead of a copy.
     fn read(&self, root: &Path, path: &str) -> Result<Option<Option<Vec<u8>>>, String> {
         let Some(entry) = self.manifest.get("files").and_then(|files| files.get(path)) else {
             return Ok(None);
@@ -769,7 +997,7 @@ impl Snapshot {
             // The snapshot keeps the fingerprint of each file it took from HEAD. A file
             // that still matches it holds those same bytes, and reading it is much
             // faster than starting git. A snapshot made by an older lock has none.
-            let now = fs::read(root.join(path)).ok();
+            let now = crate::paths::read(root.join(path)).ok();
             let recorded = self
                 .manifest
                 .get("hashes")
@@ -799,9 +1027,12 @@ impl Snapshot {
                 None => Err(format!("the commit before this call does not have {path}")),
             };
         }
-        fs::read(self.dir.join(name))
-            .map(|bytes| Some(Some(bytes)))
-            .map_err(|error| format!("could not read snapshot copy of {path}: {error}"))
+        if let Ok(now) = crate::paths::read(root.join(path))
+            && self.has(name, &now)
+        {
+            return Ok(Some(Some(now)));
+        }
+        self.copy(name).map(|bytes| Some(Some(bytes.to_vec())))
     }
 
     /// Who ran the command this snapshot was taken for, as the check before it heard.
@@ -855,11 +1086,10 @@ impl Snapshot {
     }
 
     /// Writes a manifest that lock itself changed, and seals the copy again.
-    fn save(&self, root: &Path) {
-        if fs::write(self.dir.join(MANIFEST), format!("{:#}\n", self.manifest)).is_ok()
-            && let Some(seal) = seal(&self.dir)
-        {
-            let mark = self.origin().mark(&seal, self.unsettled());
+    fn save(&mut self, root: &Path) {
+        let manifest = format!("{:#}\n", self.manifest).into_bytes();
+        if self.add_copy(MANIFEST, &manifest) {
+            let mark = self.origin().mark(&seal(&self.kept), self.unsettled());
             let _ = fs::write(marker(root, &self.name()), mark);
         }
     }
@@ -881,12 +1111,15 @@ fn open(root: &Path, name: &str) -> Found {
     if recorded.is_none() && !dir.exists() {
         return Found::Missing;
     }
-    match (recorded, Snapshot::load(dir.clone())) {
-        (Some(recorded), Some(snapshot)) if seal(&dir).as_deref() == recorded.lines().next() => {
-            Found::Sealed(snapshot)
+    let sealed = || {
+        let kept = read_files(&dir)?;
+        if Some(seal(&kept).as_str()) != recorded.as_deref()?.lines().next() {
+            return None;
         }
-        _ => Found::Broken,
-    }
+        let manifest = serde_json::from_slice(kept.get(MANIFEST)?).ok()?;
+        Some(Snapshot::new(dir.clone(), manifest, kept))
+    };
+    sealed().map_or(Found::Broken, Found::Sealed)
 }
 
 /// Snapshot folders that were discarded under the snapshot lock and wait to be deleted
@@ -1042,7 +1275,7 @@ fn of_session(root: &Path, session: &str) -> Vec<String> {
     names(root)
         .into_iter()
         .filter(|name| {
-            fs::read(runs(root).join(name).join(MANIFEST))
+            crate::paths::read(runs(root).join(name).join(MANIFEST))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
                 .is_some_and(|manifest| {
@@ -1104,12 +1337,12 @@ pub fn agent_running(root: &Path) -> bool {
 /// Adds a record that a person approved to every running copy, so the check after an
 /// agent command does not take it for the command's own work.
 pub fn keep(root: &Path, file: &str) {
-    let Ok(bytes) = fs::read(root.join(file)) else {
+    let Ok(bytes) = crate::paths::read(root.join(file)) else {
         return;
     };
     for mut snapshot in running(root) {
         let name = format!("kept-{}", &hash(file.as_bytes())[..12]);
-        if fs::write(snapshot.dir.join(&name), &bytes).is_err() {
+        if !snapshot.add_copy(&name, &bytes) {
             continue;
         }
         if let Some(files) = snapshot
@@ -1127,12 +1360,12 @@ pub fn keep(root: &Path, file: &str) {
 /// `lock approve`, into every running copy, so the check after an agent command does
 /// not put it back as the command's own change.
 pub fn keep_setting(root: &Path, path: &str) {
-    let bytes = fs::read(path).ok();
+    let bytes = crate::paths::read(path).ok();
     for mut snapshot in running(root) {
         let entry = match &bytes {
             Some(bytes) => {
                 let name = format!("external-kept-{}", &hash(path.as_bytes())[..12]);
-                if fs::write(snapshot.dir.join(&name), bytes).is_err() {
+                if !snapshot.add_copy(&name, bytes) {
                     continue;
                 }
                 json!(name)
@@ -1162,12 +1395,12 @@ pub fn keep_state(root: &Path, file: &Path) {
         return;
     };
     let path = file.to_string_lossy().into_owned();
-    let bytes = fs::read(&file).ok();
+    let bytes = crate::paths::read(&file).ok();
     for mut snapshot in running(root) {
         let entry = match &bytes {
             Some(bytes) => {
                 let name = format!("state-kept-{}", &hash(path.as_bytes())[..12]);
-                if fs::write(snapshot.dir.join(&name), bytes).is_err() {
+                if !snapshot.add_copy(&name, bytes) {
                     continue;
                 }
                 Some(json!(name))
@@ -1224,6 +1457,12 @@ fn overwrite(root: &Path, full: &Path, bytes: &[u8]) -> std::io::Result<()> {
         move_aside(full)?;
     }
     if is_foreign(full) {
+        fs::remove_file(full)?;
+    }
+    // Writing into a pipe waits for a program that reads from it.
+    if fs::symlink_metadata(full)
+        .is_ok_and(|found| !found.is_file() && !found.is_dir() && !found.is_symlink())
+    {
         fs::remove_file(full)?;
     }
     fs::write(full, bytes).or_else(|error| {
@@ -1304,22 +1543,27 @@ fn leads_to(link: &Path, target: &Path) -> Option<PathBuf> {
 /// The links on the way to these paths, each looked at once.
 fn links_among<'a>(root: &Path, paths: impl Iterator<Item = &'a Path>) -> Map<String, Value> {
     let mut seen: HashSet<&Path> = HashSet::new();
-    let mut found = Map::new();
+    let mut parts = Vec::new();
     for path in paths {
         for part in path.ancestors().take_while(|part| *part != root) {
             if !seen.insert(part) {
                 break;
             }
-            if let Ok(target) = fs::read_link(part) {
-                let place = leads_to(part, &target);
-                found.insert(
-                    part.to_string_lossy().into_owned(),
-                    json!([
-                        target.to_string_lossy(),
-                        place.map(|place| place.to_string_lossy().into_owned())
-                    ]),
-                );
-            }
+            parts.push(part);
+        }
+    }
+    let targets = at_once(&parts, |part| fs::read_link(part).ok());
+    let mut found = Map::new();
+    for (part, target) in parts.into_iter().zip(targets) {
+        if let Some(target) = target {
+            let place = leads_to(part, &target);
+            found.insert(
+                part.to_string_lossy().into_owned(),
+                json!([
+                    target.to_string_lossy(),
+                    place.map(|place| place.to_string_lossy().into_owned())
+                ]),
+            );
         }
     }
     found
@@ -1339,14 +1583,52 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
     }
 }
 
-fn without_new_links(root: &Path, path: &Path) -> std::io::Result<bool> {
-    let places = known_places();
+/// The folders in which every link on the way to a file of lock counts.
+fn own_folders(root: &Path) -> [PathBuf; 3] {
     let git = git_dir(root);
     let common = common_dir(&git);
+    [root.to_path_buf(), git, common]
+}
+
+/// Whether `without_new_links` would find nothing to do for any of these paths. They share
+/// most of their folders, and this looks at each one once.
+fn has_no_new_links<'a>(root: &Path, paths: impl Iterator<Item = &'a Path>) -> bool {
+    let places = known_places();
+    let folders = own_folders(root);
     let ours = |part: &Path| {
-        [root, &git, &common]
-            .iter()
-            .any(|dir| part != *dir && part.starts_with(dir))
+        let mut folders = folders.iter();
+        folders.any(|dir| part != dir && part.starts_with(dir))
+    };
+    let mut seen: HashSet<&Path> = HashSet::new();
+    let mut parts = Vec::new();
+    for path in paths {
+        for part in path.ancestors().take_while(|part| *part != root) {
+            if !seen.insert(part) {
+                break;
+            }
+            if places.is_some() || ours(part) {
+                parts.push(part);
+            }
+        }
+    }
+    let links = places.as_ref().map(|places| &places.links);
+    let same = |part: &&Path| match (
+        fs::read_link(part).ok(),
+        links.and_then(|links| links.get(*part)),
+    ) {
+        (None, None) => true,
+        (Some(now), Some((target, place))) => now == *target && leads_to(part, &now) == *place,
+        _ => false,
+    };
+    at_once(&parts, same).into_iter().all(|same| same)
+}
+
+fn without_new_links(root: &Path, path: &Path) -> std::io::Result<bool> {
+    let places = known_places();
+    let folders = own_folders(root);
+    let ours = |part: &Path| {
+        let mut folders = folders.iter();
+        folders.any(|dir| part != dir && part.starts_with(dir))
     };
     let mut parts: Vec<&Path> = path
         .ancestors()
@@ -1449,8 +1731,10 @@ fn real_places(root: &Path, snapshot: Option<&Snapshot>) -> Result<Vec<String>, 
         Ok(false) => Ok(()),
         Err(error) => Err(format!("could not restore {}: {error}", path.display())),
     };
-    for path in paths {
-        clear(&path)?;
+    if !has_no_new_links(root, paths.iter().map(PathBuf::as_path)) {
+        for path in paths {
+            clear(&path)?;
+        }
     }
     for dir in &own {
         let mut files = Vec::new();
@@ -1550,7 +1834,7 @@ fn remote_log(root: &Path, name: &str) -> Option<Vec<(String, String)>> {
             .collect();
         return (!moves.is_empty()).then_some(moves);
     }
-    let bytes = fs::read(common.join("logs").join(name)).ok()?;
+    let bytes = crate::paths::read(common.join("logs").join(name)).ok()?;
     Some(
         String::from_utf8_lossy(&bytes)
             .lines()
@@ -1971,7 +2255,11 @@ fn left_open(root: &Path, name: &str, error: &str) -> String {
 /// snapshot stays, and the next check tries again.
 fn finish(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     let name = snapshot.name();
-    let result = settle(root, snapshot).or_else(|error: String| -> Result<_, String> {
+    let settled = settle(root, snapshot);
+    if settled.is_err() && snapshot.spoiled.get() {
+        return finish_broken(root, &name).map(Some);
+    }
+    let result = settled.or_else(|error: String| -> Result<_, String> {
         let restored = recover(root, snapshot.origin(), Some(snapshot)).map_err(|second| {
             if second == error {
                 error.clone()
@@ -1994,17 +2282,125 @@ fn finish(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             Ok(message)
         }
         Err(error) => {
-            let mut kept = Snapshot {
-                dir: snapshot.dir.clone(),
-                manifest: snapshot.manifest.clone(),
-            };
+            // git cannot tell which changes were approved, but lock has the text from before.
+            let restored = put_copies_back(root, snapshot);
+            let mut kept = Snapshot::new(
+                snapshot.dir.clone(),
+                snapshot.manifest.clone(),
+                snapshot.kept.clone(),
+            );
             if let Some(manifest) = kept.manifest.as_object_mut() {
                 manifest.insert(UNSETTLED.into(), json!(true));
             }
             kept.save(root);
-            Err(left_open(root, &name, &error))
+            let error = left_open(root, &name, &error);
+            Err(match restored.is_empty() {
+                true => error,
+                false => format!(
+                    "{error}. Until then lock put locked text back to what it was before this command: {}. The user finds the changes in `lock approve`",
+                    restored.join(", ")
+                ),
+            })
         }
     }
+}
+
+/// Puts locked text back from the copy when git cannot say what a call changed or whether it
+/// was approved. The person can still approve each change. Only a merge or rebase of the
+/// person may change locked text without an approval, so it is left alone.
+fn put_copies_back(root: &Path, snapshot: &Snapshot) -> Vec<String> {
+    let mut restored = Vec::new();
+    if snapshot.manifest.get("inProgress") == Some(&Value::Bool(true)) && in_progress(root) {
+        return restored;
+    }
+    let copy = |path: &str| {
+        let name = snapshot.manifest.get("files")?.get(path)?.as_str()?;
+        snapshot.copy(name).ok()
+    };
+    let whole = parse_file_locks(copy(FILE_LOCKS)).unwrap_or_default();
+    for path in snapshot.files() {
+        let now = crate::paths::read(root.join(&path)).ok();
+        let Some(before) = copy(&path).filter(|before| now.as_deref() != Some(before)) else {
+            continue;
+        };
+        if path == FILE_LOCKS {
+            // An agent may add locks and nothing else.
+            let listed = parse_file_locks(now.as_deref()).unwrap_or_default();
+            if !whole.iter().all(|path| listed.contains(path))
+                && put(root, &path, Some(before)).is_ok()
+            {
+                restored.push(path);
+            }
+            continue;
+        }
+        let save = |id: &str, old: (Option<String>, &str), new: (Option<String>, &str)| {
+            pending::save(root, &path, id, old, new, None, snapshot.requester());
+        };
+        if whole.contains(&path) {
+            if now.as_deref().map(hash) != Some(hash(before))
+                && put(root, &path, Some(before)).is_ok()
+            {
+                let text = |bytes: Option<&[u8]>| {
+                    String::from_utf8_lossy(bytes.unwrap_or_default()).into_owned()
+                };
+                save(
+                    WHOLE_FILE,
+                    (Some(hash(before)), &text(Some(before))),
+                    (now.as_deref().map(hash), &text(now.as_deref())),
+                );
+                restored.push(path.clone());
+            }
+            continue;
+        }
+        let old = match regions(&path, &decode(before).0) {
+            Ok(old) => old,
+            Err(_) => {
+                // The markers were broken before the call, so all between them counts as locked.
+                let kept = now.as_deref().map(|now| keep_guarded(&path, before, now));
+                let bytes = match &kept {
+                    Some(Guarded::Unchanged) => continue,
+                    Some(Guarded::Restored(bytes)) => bytes,
+                    Some(Guarded::Unclear) | None => before,
+                };
+                if put(root, &path, Some(bytes)).is_ok() {
+                    restored.push(path.clone());
+                }
+                continue;
+            }
+        };
+        let text = now.as_deref().map(|now| decode(now).0);
+        let new = text.and_then(|text| regions(&path, &text).ok());
+        let new = new.unwrap_or_default();
+        let found = |id: &str| new.iter().find(|region| region.id == id);
+        let changed: Vec<_> = old
+            .iter()
+            .filter(|region| found(&region.id).is_none_or(|now| now.hash != region.hash))
+            .collect();
+        if changed.is_empty() {
+            continue;
+        }
+        let ids: Vec<&str> = changed.iter().map(|region| region.id.as_str()).collect();
+        let kept = now
+            .as_deref()
+            .filter(|_| ids.iter().all(|id| found(id).is_some()))
+            .and_then(|now| splice(&path, before, now, &ids));
+        if put(root, &path, Some(kept.as_deref().unwrap_or(before))).is_err() {
+            continue;
+        }
+        for region in changed {
+            let now = found(&region.id);
+            save(
+                &region.id,
+                (Some(region.hash.clone()), &region.text),
+                (
+                    now.map(|now| now.hash.clone()),
+                    now.map_or("", |now| now.text.as_str()),
+                ),
+            );
+            restored.push(format!("{path} :: {}", region.id));
+        }
+    }
+    restored
 }
 
 /// The same for a snapshot that changed or went missing during its call.
@@ -2253,20 +2649,23 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
     let old_head = snapshot.field("head");
     let mut changed = Vec::new();
     let mut failed = None;
+    let clean = has_no_new_links(root, paths.iter().map(PathBuf::as_path));
     for path in paths {
-        without_new_links(root, &path)
-            .map_err(|error| format!("could not restore {}: {error}", path.display()))?;
+        if !clean {
+            without_new_links(root, &path)
+                .map_err(|error| format!("could not restore {}: {error}", path.display()))?;
+        }
         let key = path.to_string_lossy();
-        let before = recorded
-            .get(key.as_ref())
-            .and_then(Value::as_str)
-            .map(|name| fs::read(snapshot.dir.join(name)))
-            .transpose()
-            .map_err(|error| format!("could not read snapshot copy of {key}: {error}"))?;
-        let now = fs::read(&path).ok();
-        if before == now {
+        let before = recorded.get(key.as_ref()).and_then(Value::as_str);
+        let now = crate::paths::read(&path).ok();
+        let same = match (before, &now) {
+            (Some(name), Some(now)) => snapshot.has(name, now),
+            (before, now) => before.is_none() && now.is_none(),
+        };
+        if same {
             continue;
         }
+        let before = before.map(|name| snapshot.copy(name)).transpose()?;
         // A hooks folder inside the working tree, such as one that core.hooksPath
         // points to, holds tracked files that a checkout or a pull updates. A file that
         // git put where its commit has it is not the call's own work.
@@ -2281,7 +2680,7 @@ fn restore_state(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, String
             continue;
         }
         // The other files go back all the same.
-        if let Err(error) = set(root, &path, before.as_deref()) {
+        if let Err(error) = set(root, &path, before) {
             failed = Some(format!("could not restore {key}: {error}"));
             continue;
         }
@@ -2321,7 +2720,7 @@ fn restore_hook_files(root: &Path, snapshot: &Snapshot) -> Result<Vec<String>, S
             continue;
         }
         let before = snapshot.read(root, path)?.unwrap_or(None);
-        let now = fs::read(root.join(path)).ok();
+        let now = crate::paths::read(root.join(path)).ok();
         if before == now {
             continue;
         }
@@ -2373,9 +2772,7 @@ fn restore_configs(root: &Path, snapshot: &Snapshot) -> Result<(), String> {
             continue;
         };
         let done = match copy.as_str() {
-            Some(name) => {
-                fs::read(snapshot.dir.join(name)).and_then(|bytes| overwrite(root, &path, &bytes))
-            }
+            Some(name) => overwrite(root, &path, snapshot.copy(name)?),
             None => remove(root, &path),
         };
         done.map_err(|error| format!("could not restore {shown}: {error}"))?;
@@ -2403,15 +2800,19 @@ fn restore_settings(root: &Path, snapshot: &Snapshot) -> Result<Settings, String
         .unwrap_or_default();
     for (path, copy) in external {
         let full = PathBuf::from(&path);
+        let now = crate::paths::read(&full).ok();
+        let same = match (copy.as_str(), &now) {
+            (Some(name), Some(now)) => snapshot.has(name, now),
+            (name, now) => name.is_none() && now.is_none(),
+        };
+        if same {
+            continue;
+        }
         let Some(kind) = guard::external_kind(&full) else {
             continue;
         };
-        let before = copy
-            .as_str()
-            .map(|name| fs::read(snapshot.dir.join(name)))
-            .transpose()
-            .map_err(|error| format!("could not read snapshot copy of {path}: {error}"))?;
-        let now = fs::read(&full).ok();
+        let before = copy.as_str().map(|name| snapshot.copy(name)).transpose()?;
+        let before = before.map(<[u8]>::to_vec);
         let text = |bytes: &Option<Vec<u8>>| {
             bytes
                 .as_deref()
@@ -2445,10 +2846,10 @@ fn restore_settings(root: &Path, snapshot: &Snapshot) -> Result<Settings, String
         if let Some(moved) = guard::restore_hooks_paths(root, &before) {
             // The value can also come from an included file or from the worktree. Then the
             // configuration files go back as they were.
-            if guard::hooks_paths(root) != before {
+            if guard::hooks_paths(root, None) != before {
                 restore_configs(root, snapshot)?;
             }
-            if guard::hooks_paths(root) != before {
+            if guard::hooks_paths(root, None) != before {
                 return Err("git still takes its hooks from another folder than before the call. Check `git config --show-origin --get-all core.hooksPath`".into());
             }
             undone.push("core.hooksPath".into());
@@ -2580,6 +2981,7 @@ fn restore_index(root: &Path, snapshot: &Snapshot, paths: &[String]) -> Result<(
 
 fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     let unlinked = real_places(root, Some(snapshot))?;
+    crate::trace::step("settle: looked for links");
     // lock's own state goes back first, whatever else the call did.
     let state = restore_state(root, snapshot)?;
     let state_note = (!state.is_empty()).then(|| {
@@ -2588,6 +2990,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
             state.join(", ")
         )
     });
+    crate::trace::step("settle: compared lock's own state");
     if snapshot.manifest.get("inProgress") == Some(&Value::Bool(true)) && in_progress(root) {
         // A merge or rebase stopped on a conflict; the commit hook judges the result.
         return settle_merge(root, snapshot, unlinked, state_note);
@@ -2613,7 +3016,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
     }
     for path in config {
         let before = snapshot.read(root, &path)?.unwrap_or(None);
-        let now = fs::read(root.join(&path)).ok();
+        let now = crate::paths::read(root.join(&path)).ok();
         if now == before {
             continue;
         }
@@ -2633,9 +3036,12 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         undone.push(path);
     }
 
+    crate::trace::step("settle: compared the lock configuration");
     // The hook files must keep running lock.
     undone.extend(restore_hook_files(root, snapshot)?);
+    crate::trace::step("settle: compared hook files");
     let settings = restore_settings(root, snapshot)?;
+    crate::trace::step("settle: compared settings");
     undone.extend(settings.undone);
     undone.sort();
     undone.dedup();
@@ -2647,6 +3053,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         head_files: HashMap::new(),
     };
     let head_note = judge.head.undo()?;
+    crate::trace::step("settle: looked at HEAD and the approvals");
 
     if snapshot.field("index") != index_state(root).as_deref() {
         let now = head::head(root)?;
@@ -2672,7 +3079,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         let Some(before) = snapshot.read(root, path)? else {
             continue;
         };
-        let now = fs::read(root.join(path)).ok();
+        let now = crate::paths::read(root.join(path)).ok();
         let (from, to) = (before.as_deref().map(hash), now.as_deref().map(hash));
         if judge.allows(path, WHOLE_FILE, from.as_deref(), to.as_deref())?
             || ask::expecting(root, path, WHOLE_FILE, to.as_deref())
@@ -2716,15 +3123,25 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
 
     let mut broken: Vec<String> = Vec::new();
 
+    crate::trace::step("settle: compared files locked as a whole");
     // Locked regions inside files.
-    for path in &copied {
+    let hashes = snapshot.manifest.get("hashes");
+    let unchanged = at_once(&copied, |path| {
+        let now = crate::paths::read(root.join(path)).ok();
+        let recorded = hashes.and_then(|all| all.get(path));
+        now.is_some() && recorded == Some(&json!(fingerprint(now.as_deref())))
+    });
+    for (path, unchanged) in copied.iter().zip(unchanged) {
+        if unchanged {
+            continue;
+        }
         if path.starts_with(".locks/") || !supports_markers(path) || whole.contains(path) {
             continue;
         }
         let Some(Some(before)) = snapshot.read(root, path)? else {
             continue;
         };
-        let now = fs::read(root.join(path)).ok();
+        let now = crate::paths::read(root.join(path)).ok();
         if now.as_deref() == Some(before.as_slice()) {
             continue;
         }
@@ -2829,6 +3246,7 @@ fn settle(root: &Path, snapshot: &Snapshot) -> Result<Option<String>, String> {
         }
     }
 
+    crate::trace::step("settle: compared locked regions");
     // A move such as git mv also stages the deletion of the old path. With the file
     // back on disk, its index entry goes back too, so git status shows no staged move.
     // A copy that the command made at a new path stays.
@@ -2889,14 +3307,12 @@ mod tests {
     use super::*;
 
     fn snapshot(started_ago: u64, background: bool, owner: Value) -> Snapshot {
-        Snapshot {
-            dir: PathBuf::new(),
-            manifest: json!({
-                "started": epoch_seconds() - started_ago,
-                "background": background,
-                "owner": owner,
-            }),
-        }
+        let manifest = json!({
+            "started": epoch_seconds() - started_ago,
+            "background": background,
+            "owner": owner,
+        });
+        Snapshot::new(PathBuf::new(), manifest, BTreeMap::new())
     }
 
     /// Why: leftover snapshots of calls whose agent had exited, or that ended without

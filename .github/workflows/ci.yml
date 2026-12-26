@@ -20,6 +20,10 @@ jobs:
       - run: cargo clippy --release --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Scan with Microsoft Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scan-windows-exe.ps1 target/release/lock.exe
       - name: Scenarios
         shell: bash
         run: LOCK="$PWD/target/release/lock" bash tests/scenarios.sh

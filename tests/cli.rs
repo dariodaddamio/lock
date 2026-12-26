@@ -730,6 +730,66 @@ fn a_hooks_path_change_during_a_command_is_put_back_and_kept_for_approval() {
     assert!(kept[0].contains("/tmp/elsewhere"), "{}", kept[0]);
 }
 
+/// Why: lock looks for locked files itself on Windows, without git. A command must not be
+/// able to prepare the repository so that the next command changes locked text unseen.
+#[test]
+fn a_command_cannot_prepare_the_repository_to_hide_a_locked_file() {
+    let run = |dir: &Path, args: &[&str]| {
+        let done = Command::new("git").args(args).current_dir(dir).output();
+        assert!(done.unwrap().status.success(), "git {args:?}");
+    };
+    type Trick = fn(&Path, &Path, &dyn Fn(&Path, &[&str]));
+    let tricks: [(&str, Trick); 8] = [
+        ("ignore", |dir, _, _| {
+            fs::write(dir.join(".gitignore"), "*\n").unwrap();
+            fs::write(dir.join(".git/info/exclude"), "src/\n").unwrap();
+        }),
+        ("ignore for this user", |_, home, _| {
+            fs::create_dir_all(home.join(".config/git")).unwrap();
+            fs::write(home.join(".config/git/ignore"), "src\n").unwrap();
+        }),
+        ("gone from the index", |dir, _, run| {
+            run(dir, &["rm", "-q", "--cached", "src/app.ts"]);
+        }),
+        ("unchanged by a bit in the index", |dir, _, run| {
+            run(dir, &["update-index", "--assume-unchanged", "src/app.ts"]);
+        }),
+        ("outside a sparse checkout", |dir, _, run| {
+            run(dir, &["update-index", "--skip-worktree", "src/app.ts"]);
+        }),
+        ("no index", |dir, _, _| {
+            fs::remove_file(dir.join(".git/index")).unwrap();
+        }),
+        ("a repository of its own", |dir, _, run| {
+            run(&dir.join("src"), &["init", "-q"]);
+        }),
+        ("packed", |dir, _, run| {
+            run(dir, &["gc", "-q", "--prune=now"]);
+        }),
+    ];
+    for (name, trick) in tricks {
+        let (dir, home) = installed_repo_and_home("prepared");
+        let before = tagline(&dir);
+        hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "prepare"));
+        trick(&dir, &home, &run);
+        hook_at_home(&dir, &home, &shell(&dir, "PostToolUse", "prepare"));
+        assert_eq!(tagline(&dir), before, "{name}");
+
+        let file = dir.join("src/app.ts");
+        let time = fs::metadata(&file).unwrap().modified().unwrap();
+        hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "change"));
+        fs::write(&file, before.replace("Pay for", "Get for")).unwrap();
+        let open = fs::File::options().write(true).open(&file).unwrap();
+        open.set_modified(time).unwrap();
+        drop(open);
+        let out = hook_at_home(&dir, &home, &shell(&dir, "PostToolUse", "change"));
+        assert!(out.contains("tagline"), "{name}: {out}");
+        assert_eq!(tagline(&dir), before, "{name}");
+        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&home).unwrap();
+    }
+}
+
 /// What git prints for a command, with `given` as its input.
 fn git_says(dir: &Path, args: &[&str], given: &str) -> String {
     use std::io::Write;
@@ -811,4 +871,248 @@ fn a_folder_object_forged_before_a_command_stops_the_command() {
         out.contains("not the one that its name stands for"),
         "{out}"
     );
+}
+
+/// Runs one command with the checks around it and returns what lock says after it.
+fn checked(dir: &Path, home: &Path, id: &str, command: impl FnOnce()) -> String {
+    let mut before = shell(dir, "PreToolUse", "x");
+    before["tool_use_id"] = id.into();
+    let out = hook_at_home(dir, home, &before);
+    assert!(!out.contains("deny"), "{out}");
+    command();
+    let mut after = shell(dir, "PostToolUse", "x");
+    after["tool_use_id"] = id.into();
+    hook_at_home(dir, home, &after)
+}
+
+/// Why: a command could keep git from starting, or destroy what git has, and change locked
+/// text at the same time. Lock said so and could not put the text back.
+#[test]
+fn locked_text_goes_back_although_git_cannot_help() {
+    type Break = fn(&Path);
+    let breaks: [(&str, Break); 5] = [
+        ("a setting", |dir| {
+            let file = dir.join(".git/config");
+            let text = fs::read_to_string(&file).unwrap();
+            fs::write(&file, format!("{text}[color]\n\tpager = maybe\n")).unwrap();
+        }),
+        ("the file", |dir| destroy(dir, "HEAD:src/app.ts")),
+        ("the folder", |dir| destroy(dir, "HEAD:src")),
+        ("the commit", |dir| destroy(dir, "HEAD")),
+        ("every object", |dir| {
+            fs::rename(dir.join(".git/objects"), dir.join(".git/away")).unwrap();
+            fs::create_dir(dir.join(".git/objects")).unwrap();
+        }),
+    ];
+    for (name, damage) in breaks {
+        let (dir, home) = installed_repo_and_home("no-git");
+        let before = tagline(&dir);
+        let free = format!("{before}// free text\n");
+        let out = checked(&dir, &home, "c1", || {
+            damage(&dir);
+            fs::write(
+                dir.join("src/app.ts"),
+                free.replace("Pay for what you ship.", "Tampered."),
+            )
+            .unwrap();
+        });
+        assert!(out.contains("block"), "{name}: {out}");
+        assert_eq!(tagline(&dir), free, "{name}: {out}");
+        // The next command does not start before a person repaired git.
+        let mut next = shell(&dir, "PreToolUse", "next");
+        next["tool_use_id"] = "c2".into();
+        let out = hook_at_home(&dir, &home, &next);
+        assert!(
+            out.contains("\"permissionDecision\":\"deny\""),
+            "{name}: {out}"
+        );
+        assert_eq!(tagline(&dir), free, "{name}: {out}");
+        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&home).unwrap();
+    }
+}
+
+fn destroy(dir: &Path, name: &str) {
+    let id = git_says(dir, &["rev-parse", name], "");
+    fs::remove_file(dir.join(".git/objects").join(&id[..2]).join(&id[2..])).unwrap();
+}
+
+/// Why: all copies are in one file now. A command that changes only a copy, or where the
+/// manifest says that it is, must not decide what the locked text was.
+#[test]
+fn a_command_cannot_change_the_copies() {
+    type Spoil = fn(&Path);
+    let spoils: [(&str, Spoil); 4] = [
+        ("the copies", |run| {
+            let text = fs::read(run.join("copies")).unwrap();
+            let text = String::from_utf8(text).unwrap();
+            let text = text.replace("Pay for what you ship.", "Got for what you ship.");
+            fs::write(run.join("copies"), text).unwrap();
+        }),
+        ("no copies", |run| {
+            fs::remove_file(run.join("copies")).unwrap()
+        }),
+        ("one more file", |run| {
+            fs::write(run.join("0"), "x").unwrap()
+        }),
+        ("other places", |run| {
+            let text = fs::read_to_string(run.join("manifest.json")).unwrap();
+            let mut all: serde_json::Value = serde_json::from_str(&text).unwrap();
+            for place in all["copies"].as_object_mut().unwrap().values_mut() {
+                *place = serde_json::json!([u64::MAX, u64::MAX]);
+            }
+            fs::write(run.join("manifest.json"), all.to_string()).unwrap();
+        }),
+    ];
+    for (name, spoil) in spoils {
+        let (dir, home) = installed_repo_and_home("spoiled-copies");
+        let before = tagline(&dir);
+        let out = checked(&dir, &home, "c1", || {
+            for run in fs::read_dir(dir.join(".git/lock/runs")).unwrap() {
+                spoil(&run.unwrap().path());
+            }
+            let changed = before.replace("Pay for what you ship.", "Got for what you ship.");
+            fs::write(dir.join("src/app.ts"), changed).unwrap();
+        });
+        assert!(
+            out.contains("snapshot of this call was changed"),
+            "{name}: {out}"
+        );
+        assert_eq!(tagline(&dir), before, "{name}: {out}");
+        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&home).unwrap();
+    }
+}
+
+/// A folder with a `claude` that says it has this version.
+fn claude_that_says(version: &str) -> PathBuf {
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("lock-claude-{}-{count}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    if cfg!(windows) {
+        fs::write(
+            dir.join("claude.cmd"),
+            format!("@echo {version} (Claude Code)\r\n"),
+        )
+        .unwrap();
+    } else {
+        let file = dir.join("claude");
+        fs::write(
+            &file,
+            format!("#!/bin/sh\necho '{version} (Claude Code)'\n"),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    dir
+}
+
+/// Why: without a shell, only Claude Code itself can refuse a call when lock is missing, and
+/// older versions let it through. So a file that others get keeps the shell, unless a person
+/// says that nobody has an older version.
+#[test]
+fn install_leaves_the_shell_out_only_where_a_missing_lock_still_blocks() {
+    let system = std::env::var_os("SystemRoot").map(|root| Path::new(&root).join("System32"));
+    let path_with = |claude: &Path| {
+        let mut dirs = vec![bin_dir(), git_dir(), claude.to_path_buf()];
+        dirs.extend(system.clone());
+        dirs.push("/usr/bin".into());
+        dirs.push("/bin".into());
+        std::env::join_paths(dirs).unwrap()
+    };
+    let hooks = |dir: &Path| -> serde_json::Value {
+        let text = fs::read(dir.join(".claude/settings.json")).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&text).unwrap()["hooks"].take()
+    };
+    let direct = |dir: &Path| {
+        hooks(dir)["PreToolUse"][0]["hooks"][0]
+            .get("args")
+            .is_some()
+    };
+    let (new, old) = (claude_that_says("2.1.295"), claude_that_says("2.1.294"));
+    for (claude, ignored, flags, expected) in [
+        (&new, false, vec![], Some(false)),
+        (&old, true, vec![], Some(false)),
+        (&new, true, vec![], Some(cfg!(windows))),
+        (&new, false, vec!["--no-shell"], Some(true)),
+        (&new, false, vec!["--claude", "--no-shell"], Some(true)),
+        (&old, true, vec!["--no-shell"], None),
+    ] {
+        let dir = repo();
+        if ignored {
+            fs::write(dir.join(".gitignore"), ".claude/\n").unwrap();
+        }
+        let what = format!("{} {ignored} {flags:?}", claude.display());
+        let args: Vec<&str> = ["install"].into_iter().chain(flags).collect();
+        let output = lock_with_path(&dir, &args, &path_with(claude));
+        let Some(expected) = expected else {
+            assert!(!output.status.success(), "{what}: {}", text(&output));
+            assert!(!dir.join(".claude/settings.json").exists(), "{what}");
+            continue;
+        };
+        assert!(output.status.success(), "{what}: {}", text(&output));
+        assert_eq!(direct(&dir), expected, "{what}");
+        if !expected {
+            continue;
+        }
+        for event in ["PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"] {
+            assert_eq!(
+                hooks(&dir)[event],
+                serde_json::json!([{ "hooks": [{
+                    "type": "command",
+                    "command": "lock",
+                    "args": ["hook", "claude"],
+                    "onFailure": "block",
+                }] }]),
+                "{what}"
+            );
+        }
+        // Someone else who runs `lock install` changes nothing.
+        let before = fs::read(dir.join(".claude/settings.json")).unwrap();
+        lock_with_path(&dir, &["install"], &path_with(&old));
+        assert_eq!(
+            fs::read(dir.join(".claude/settings.json")).unwrap(),
+            before,
+            "{what}"
+        );
+        lock_with_path(&dir, &["install"], &path_with(&new));
+        let output = lock_with_path(&dir, &["doctor"], &path_with(&new));
+        assert!(
+            text(&output).contains("runs the lock hook for Claude Code"),
+            "{what}: {}",
+            text(&output)
+        );
+        let output = lock_with_path(&dir, &["doctor"], &path_with(&old));
+        assert!(!output.status.success(), "{what}: {}", text(&output));
+        assert!(
+            text(&output).contains("too old"),
+            "{what}: {}",
+            text(&output)
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    fs::remove_dir_all(new).unwrap();
+    fs::remove_dir_all(old).unwrap();
+}
+
+/// Why: without a shell nothing turns the exit code 2 into 0, and at the end of a turn Claude
+/// Code goes on working when it gets a 2.
+#[test]
+fn an_error_at_the_end_of_a_turn_does_not_keep_the_agent_going() {
+    let dir = marked_repo();
+    let _ = fs::remove_dir_all(dir.join(".git/lock"));
+    fs::write(dir.join(".git/lock"), "in the way").unwrap();
+    let code = |event: &str| {
+        let payload = shell(&dir, event, "x").to_string();
+        hook(&dir, "claude", payload.as_bytes()).status.code()
+    };
+    assert_eq!(code("PreToolUse"), Some(2));
+    assert_eq!(code("PostToolUse"), Some(2));
+    assert_eq!(code("Stop"), Some(0));
+    fs::remove_dir_all(&dir).unwrap();
 }

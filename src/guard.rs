@@ -3,6 +3,7 @@
 //! point the commit hook somewhere else. An agent may edit these files, but it may not
 //! use them to turn hooks off.
 
+use crate::direct::Settings;
 use crate::paths::{eq, plain, under};
 use crate::repo::{feed, git_text};
 use serde_json::{Map, Value, json};
@@ -331,8 +332,15 @@ fn enforcement_lines(text: Option<&str>) -> Vec<String> {
 /// `core.hooksPath` in the repository's own config and in the user's config.
 pub type HooksPaths = (Option<String>, Option<String>);
 
-/// Reads both values of `core.hooksPath`.
-pub fn hooks_paths(root: &Path) -> HooksPaths {
+/// Both values of `core.hooksPath`, from the settings when the caller has read them.
+pub fn hooks_paths(root: &Path, settings: Option<&Settings>) -> HooksPaths {
+    let read = match settings {
+        Some(settings) => settings.hooks_paths(),
+        None => Settings::from_files(root).and_then(|all| all.hooks_paths()),
+    };
+    if let Some(paths) = read {
+        return paths;
+    }
     let mut local = None;
     let mut global = None;
     if let Ok(output) = git_text(
@@ -364,7 +372,7 @@ pub fn hooks_paths(root: &Path) -> HooksPaths {
 /// Puts `core.hooksPath` back the way it was. Returns what it had become, or `None`
 /// when it had not changed.
 pub fn restore_hooks_paths(root: &Path, before: &HooksPaths) -> Option<HooksPaths> {
-    let now = hooks_paths(root);
+    let now = hooks_paths(root, None);
     let mut changed = false;
     for (scope, old, new) in [
         ("--local", &before.0, &now.0),

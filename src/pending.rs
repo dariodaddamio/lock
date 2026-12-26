@@ -138,7 +138,8 @@ pub fn list(root: &Path) -> Vec<Pending> {
     entries
         .flatten()
         .filter_map(|entry| {
-            let value: Value = serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
+            let value: Value =
+                serde_json::from_slice(&crate::paths::read(entry.path()).ok()?).ok()?;
             let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
             Some(Pending {
                 file: entry.path(),
@@ -209,7 +210,8 @@ pub fn settings(root: &Path) -> Vec<Setting> {
     entries
         .flatten()
         .filter_map(|entry| {
-            let value: Value = serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
+            let value: Value =
+                serde_json::from_slice(&crate::paths::read(entry.path()).ok()?).ok()?;
             let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
             Some(Setting {
                 file: entry.path(),
