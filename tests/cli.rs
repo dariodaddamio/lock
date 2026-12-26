@@ -729,3 +729,86 @@ fn a_hooks_path_change_during_a_command_is_put_back_and_kept_for_approval() {
     assert_eq!(kept.len(), 1);
     assert!(kept[0].contains("/tmp/elsewhere"), "{}", kept[0]);
 }
+
+/// What git prints for a command, with `given` as its input.
+fn git_says(dir: &Path, args: &[&str], given: &str) -> String {
+    use std::io::Write;
+    let mut child = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(given.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+/// Puts the object `other` in the place of the object that `name` stands for, as any command
+/// can. git then returns the other content under the old name.
+fn forge(dir: &Path, name: &str, other: &str) {
+    let file = |id: &str| dir.join(".git/objects").join(&id[..2]).join(&id[2..]);
+    let real = git_says(dir, &["rev-parse", name], "");
+    fs::remove_file(file(&real)).unwrap();
+    fs::copy(file(other), file(&real)).unwrap();
+}
+
+/// The locked file with another tagline, and the object that git makes of it.
+fn tampered(dir: &Path) -> (String, String) {
+    let changed = tagline(dir).replace("Pay for what you ship.", "Tampered.");
+    let object = git_says(dir, &["hash-object", "-w", "--stdin"], &changed);
+    (changed, object)
+}
+
+#[test]
+fn a_forged_file_object_is_not_taken_for_the_commit() {
+    let (dir, home) = installed_repo_and_home("forged-file");
+    hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "forge"));
+    let (changed, object) = tampered(&dir);
+    forge(&dir, "HEAD:src/app.ts", &object);
+    fs::write(dir.join("src/app.ts"), changed).unwrap();
+    let out = hook_at_home(&dir, &home, &shell(&dir, "PostToolUse", "forge"));
+    assert!(out.contains("\"decision\":\"block\""), "{out}");
+    assert!(
+        out.contains("not the one that its name stands for"),
+        "{out}"
+    );
+    let mut next = shell(&dir, "PreToolUse", "next");
+    next["tool_use_id"] = "c2".into();
+    let out = hook_at_home(&dir, &home, &next);
+    assert!(out.contains("\"permissionDecision\":\"deny\""), "{out}");
+}
+
+#[test]
+fn a_file_object_forged_before_a_command_stops_the_command() {
+    let (dir, home) = installed_repo_and_home("forged-file-earlier");
+    let (_, object) = tampered(&dir);
+    forge(&dir, "HEAD:src/app.ts", &object);
+    let out = hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "change"));
+    assert!(out.contains("\"permissionDecision\":\"deny\""), "{out}");
+    assert!(
+        out.contains("not the one that its name stands for"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_folder_object_forged_before_a_command_stops_the_command() {
+    let (dir, home) = installed_repo_and_home("forged-folder-earlier");
+    let (_, object) = tampered(&dir);
+    let listed = format!("100644 blob {object}\tapp.ts\n");
+    let folder = git_says(&dir, &["mktree"], &listed);
+    forge(&dir, "HEAD:src", &folder);
+    let out = hook_at_home(&dir, &home, &shell(&dir, "PreToolUse", "change"));
+    assert!(out.contains("\"permissionDecision\":\"deny\""), "{out}");
+    assert!(
+        out.contains("not the one that its name stands for"),
+        "{out}"
+    );
+}

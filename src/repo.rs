@@ -7,6 +7,7 @@ use crate::hook::common_dir;
 use crate::paths::{eq, normalize, plain};
 use crate::regions::{self, hash, supports_markers};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -365,11 +366,6 @@ impl View {
                     .split('/')
                     .any(|part| matches!(part, "" | "." | ".." | ".git"))
         };
-        let mut args = vec!["--literal-pathspecs"];
-        match self {
-            View::Commit(rev) => args.extend(["ls-tree", "-r", "-z", rev, "--"]),
-            _ => args.extend(["ls-files", "-s", "-z", "--"]),
-        }
         let wanted: Vec<&str> = paths
             .iter()
             .filter(|path| possible(path))
@@ -378,6 +374,11 @@ impl View {
         if wanted.is_empty() {
             return Ok(vec![None; paths.len()]);
         }
+        if let View::Commit(rev) = self {
+            let found = committed(root, rev, &wanted)?;
+            return Ok(paths.iter().map(|path| found.get(path).cloned()).collect());
+        }
+        let mut args = vec!["--literal-pathspecs", "ls-files", "-s", "-z", "--"];
         if fits(&wanted) {
             args.extend(&wanted);
         }
@@ -397,12 +398,11 @@ impl View {
             let Some((mode, second, third, path)) = parsed else {
                 return Err("git listed files in a form that lock does not know".into());
             };
-            let id = match self {
-                View::Commit(_) => third,
-                // While a file has a conflict, the index has no single version of it.
-                _ if third != "0" => continue,
-                _ => second,
-            };
+            // While a file has a conflict, the index has no single version of it.
+            if third != "0" {
+                continue;
+            }
+            let id = second;
             // A submodule is a commit of another repository, not a file.
             if mode != "160000" {
                 found.insert(path, id.to_string());
@@ -413,6 +413,104 @@ impl View {
             .map(|path| found.get(path.as_bytes()).cloned())
             .collect())
     }
+}
+
+/// The object that holds each of these files in a commit. lock reads the commit and every
+/// folder on the way to a file itself, through `objects`, which checks each hash. git lists a
+/// folder without a look at its hash, and any command can write another folder in its place,
+/// one that leads to another file.
+fn committed(root: &Path, rev: &str, paths: &[&str]) -> Result<HashMap<String, String>, String> {
+    let is_id = |id: &str| matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit());
+    let commit = match is_id(rev) {
+        true => rev.to_string(),
+        false => git_text(
+            root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{rev}^{{commit}}"),
+            ],
+        )?,
+    };
+    let odd = || format!("git gave the commit {rev} in a form that lock does not know");
+    let first_line = |content: &[u8], start: &str| {
+        let line = content.strip_prefix(start.as_bytes())?;
+        let id = std::str::from_utf8(line.split(|byte| *byte == b'\n').next()?).ok()?;
+        is_id(id).then(|| id.to_string())
+    };
+    let (mut kind, mut content) = objects(root, &[(&commit, rev)])?.pop().ok_or_else(odd)?;
+    // HEAD can name a tag, which names the commit, or one more tag.
+    for _ in 0..5 {
+        if kind != "tag" {
+            break;
+        }
+        let named = first_line(&content, "object ").ok_or_else(odd)?;
+        (kind, content) = objects(root, &[(&named, rev)])?.pop().ok_or_else(odd)?;
+    }
+    let top = first_line(&content, "tree ").filter(|_| kind == "commit");
+    let top = top.ok_or_else(odd)?;
+    let top = top.as_str();
+    let mut found = HashMap::new();
+    // Each folder with the files that are looked for in it, as the path from there on.
+    let mut open: BTreeMap<String, Vec<(&str, &str)>> = BTreeMap::new();
+    open.insert(
+        top.to_string(),
+        paths.iter().map(|path| (*path, *path)).collect(),
+    );
+    while !open.is_empty() {
+        let folders: Vec<(&str, &str)> = open.keys().map(|id| (id.as_str(), rev)).collect();
+        let contents = objects(root, &folders)?;
+        let mut next: BTreeMap<String, Vec<(&str, &str)>> = BTreeMap::new();
+        for ((_, wanted), (kind, content)) in open.iter().zip(contents) {
+            let inside = (kind == "tree")
+                .then(|| folder_entries(&content, top.len() / 2))
+                .flatten()
+                .ok_or_else(odd)?;
+            for (rest, path) in wanted {
+                let (name, below) = match rest.split_once('/') {
+                    Some((name, below)) => (name, Some(below)),
+                    None => (*rest, None),
+                };
+                match (inside.get(name.as_bytes()), below) {
+                    (Some((true, id)), Some(below)) => {
+                        next.entry(id.clone()).or_default().push((below, *path));
+                    }
+                    (Some((false, id)), None) => {
+                        found.insert(path.to_string(), id.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        open = next;
+    }
+    Ok(found)
+}
+
+/// What a folder object lists: for each name whether it is a folder, and its object. A
+/// submodule is a commit of another repository, not a file, so it is left out. `None` for a
+/// folder that names something twice: then git's commands do not agree about what is in it.
+fn folder_entries(content: &[u8], id_bytes: usize) -> Option<HashMap<&[u8], (bool, String)>> {
+    let mut found = HashMap::new();
+    let mut names = HashSet::new();
+    let mut rest = content;
+    while !rest.is_empty() {
+        let space = rest.iter().position(|byte| *byte == b' ')?;
+        let end = space + 1 + rest[space + 1..].iter().position(|byte| *byte == 0)?;
+        let id = rest.get(end + 1..end + 1 + id_bytes)?;
+        let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+        let mode = u32::from_str_radix(std::str::from_utf8(&rest[..space]).ok()?, 8).ok()?;
+        let name = &rest[space + 1..end];
+        if !names.insert(name) {
+            return None;
+        }
+        if mode & 0o170_000 != 0o160_000 {
+            found.insert(name, (mode & 0o170_000 == 0o040_000, id));
+        }
+        rest = &rest[end + 1 + id_bytes..];
+    }
+    Some(found)
 }
 
 /// Whether these names fit on a command line. Windows allows 32,767 characters for all
@@ -491,6 +589,24 @@ pub(crate) fn objects(
     Ok(found)
 }
 
+/// Whether an object has the content that its name stands for. git does not look at this when
+/// it reads one, and any command can write another file in its place. Content that was built
+/// to share its name with another one does not count either: then the name does not say
+/// which of the two it is.
+fn is_named(name: &str, kind: &str, content: &[u8]) -> bool {
+    let head = format!("{kind} {}\0", content.len());
+    let hex = |hash: &[u8]| -> String { hash.iter().map(|byte| format!("{byte:02x}")).collect() };
+    if name.len() == 64 {
+        let hash = Sha256::new().chain_update(head).chain_update(content);
+        return hex(&hash.finalize()) == name;
+    }
+    let mut hasher = sha1_checked::Sha1::new();
+    hasher.update(head);
+    hasher.update(content);
+    let hash = hasher.try_finalize();
+    !hash.has_collision() && hex(hash.hash()) == name
+}
+
 /// Each answer is `<id> <kind> <size>\n<content>\n`, or `<id> missing\n`.
 fn answers(
     from: ChildStdout,
@@ -520,6 +636,11 @@ fn answers(
         let read = from.by_ref().take(size + 1).read_to_end(&mut content);
         if read.is_err() || content.len() as u64 != size + 1 || content.pop() != Some(b'\n') {
             return Err(failed("the answer is cut off"));
+        }
+        if !is_named(id, &kind, &content) {
+            return Err(failed(
+                "its content is not the one that its name stands for",
+            ));
         }
         take(id, kind, content);
     }
