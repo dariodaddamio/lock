@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1 - December 26, 2026
+
+This release closes a security gap. Please update `lock` for everybody, CI included. Your
+locks, approvals and hooks stay as they are.
+
+- `lock` now checks that the content git returns is the content that was committed. When it
+  is not, `lock` refuses the command and says which file or commit to look at. Before, a
+  change to git's own stored files could hide a change to locked text.
+- On Windows, the check before a command takes about 0.1 s longer.
+
 ## 0.4.0 - December 23, 2026
 
 This release changes the form of an approval and what the check in CI looks at. Update
