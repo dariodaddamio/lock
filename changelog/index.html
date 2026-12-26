@@ -1,0 +1,286 @@
+<!DOCTYPE html><html lang="en" dir="ltr" data-theme="dark" data-has-toc data-has-sidebar class="astro-g5ptsecz"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>Changelog | lock</title><link rel="canonical" href="https://lock.dariodaddamio.com/changelog/"/><link rel="sitemap" href="/sitemap-index.xml"/><link rel="shortcut icon" href="/favicon.svg" type="image/svg+xml"/><meta name="generator" content="Astro v7.5.3"/><meta name="generator" content="Starlight v0.42.10"/><meta property="og:title" content="Changelog"/><meta property="og:type" content="article"/><meta property="og:url" content="https://lock.dariodaddamio.com/changelog/"/><meta property="og:locale" content="en"/><meta property="og:description" content="Lock keeps coding agents from changing parts of your repository that you've marked as locked, until you approve the change."/><meta property="og:site_name" content="lock"/><meta name="twitter:card" content="summary_large_image"/><meta name="description" content="Lock keeps coding agents from changing parts of your repository that you've marked as locked, until you approve the change."/><meta property="og:image" content="https://lock.dariodaddamio.com/share.png"/><meta property="og:image:width" content="1200"/><meta property="og:image:height" content="630"/><meta property="og:image:alt" content="Lock keeps coding agents from changing the parts of your repository you have locked."/><link rel="preload" href="/_astro/inter-400-core.CqutyVuz.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/_astro/inter-600-core.BhoTS5Jb.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/_astro/ibm-plex-mono-400-core.D78hhLDG.woff2" as="font" type="font/woff2" crossorigin><script>
+  (() => {
+    const root = document.documentElement;
+    let theme = '';
+    try {
+      theme = localStorage.getItem('starlight-theme') || '';
+      if (sessionStorage.getItem('docs-pages') && matchMedia('(min-width: 721px)').matches) root.dataset.pages = 'hidden';
+    } catch {}
+    root.dataset.theme = root.dataset.opxTheme = theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  })();
+</script><link rel="stylesheet" href="/_astro/print.C9eyqPGL.css" media="print"><link rel="stylesheet" href="/_astro/common.aRunlcY6.css"><script type="module" src="/_astro/page.Bqi_3Aqh.js"></script></head><body class="astro-g5ptsecz"><a href="#_top" class="opx-skip-link">Skip to content</a><style>astro-island,astro-slot,astro-static-slot{display:contents}</style><script>(function(){let e=async e=>{await(await e())()};(self.Astro||(self.Astro={})).load=e,window.dispatchEvent(new Event(`astro:load`))})();</script><script>(function(){function e(t){"@babel/helpers - typeof";return e=typeof Symbol==`function`&&typeof Symbol.iterator==`symbol`?function(e){return typeof e}:function(e){return e&&typeof Symbol==`function`&&e.constructor===Symbol&&e!==Symbol.prototype?`symbol`:typeof e},e(t)}function t(t,n){if(e(t)!=`object`||!t)return t;var r;if(typeof Symbol<`u`&&(r=t[Symbol.toPrimitive])!==void 0){var i=r.call(t,n||`default`);if(e(i)!=`object`)return i;throw TypeError(`@@toPrimitive must return a primitive value.`)}return(n===`string`?String:Number)(t)}function n(n){var r=t(n,`string`);return e(r)==`symbol`?r:r+``}function r(e,t,r){return(t=n(t))in e?Object.defineProperty(e,t,{value:r,enumerable:!0,configurable:!0,writable:!0}):e[t]=r,e}let i=/* @__PURE__ */ new Set([`__proto__`,`constructor`,`prototype`]);{let e={0:e=>a(e),1:e=>n(e),2:e=>new RegExp(e),3:e=>new Date(e),4:e=>new Map(n(e)),5:e=>new Set(n(e)),6:e=>BigInt(e),7:e=>new URL(e),8:e=>new Uint8Array(e),9:e=>new Uint16Array(e),10:e=>new Uint32Array(e),11:e=>1/0*e},t=t=>{let[n,r]=t;return n in e?e[n](r):void 0},n=e=>e.map(t),a=e=>typeof e!=`object`||!e?e:Object.fromEntries(Object.entries(e).map(([e,n])=>[e,t(n)]));class o extends HTMLElement{constructor(...e){super(...e),r(this,`Component`,void 0),r(this,`hydrator`,void 0),r(this,`hydrate`,async()=>{var e;if(!this.hydrator||!this.isConnected)return;let t=(e=this.parentElement)==null?void 0:e.closest(`astro-island[ssr]`);if(t){t.addEventListener(`astro:hydrate`,this.hydrate,{once:!0});return}let n=this.querySelectorAll(`astro-slot`),r={},i=this.querySelectorAll(`template[data-astro-template]`);for(let e of i){let t=e.closest(this.tagName);t!=null&&t.isSameNode(this)&&(r[e.getAttribute(`data-astro-template`)||`default`]=e.innerHTML,e.remove())}for(let e of n){let t=e.closest(this.tagName);t!=null&&t.isSameNode(this)&&(r[e.getAttribute(`name`)||`default`]=e.innerHTML)}let o;try{o=this.hasAttribute(`props`)?a(JSON.parse(this.getAttribute(`props`))):{}}catch(e){let t=this.getAttribute(`component-url`)||`<unknown>`,n=this.getAttribute(`component-export`);throw n&&(t+=` (export ${n})`),console.error(`[hydrate] Error parsing props for component ${t}`,this.getAttribute(`props`),e),e}await this.hydrator(this)(this.Component,o,r,{client:this.getAttribute(`client`)}),this.removeAttribute(`ssr`),this.dispatchEvent(new CustomEvent(`astro:hydrate`))}),r(this,`unmount`,()=>{this.isConnected||this.dispatchEvent(new CustomEvent(`astro:unmount`))})}disconnectedCallback(){document.removeEventListener(`astro:after-swap`,this.unmount),document.addEventListener(`astro:after-swap`,this.unmount,{once:!0})}connectedCallback(){if(!this.hasAttribute(`await-children`)||document.readyState===`interactive`||document.readyState===`complete`)this.childrenConnectedCallback();else{let e=()=>{document.removeEventListener(`DOMContentLoaded`,e),t.disconnect(),this.childrenConnectedCallback()},t=new MutationObserver(()=>{var t;((t=this.lastChild)==null?void 0:t.nodeType)===Node.COMMENT_NODE&&this.lastChild.nodeValue===`astro:end`&&(this.lastChild.remove(),e())});t.observe(this,{childList:!0}),document.addEventListener(`DOMContentLoaded`,e)}}async childrenConnectedCallback(){let e=this.getAttribute(`before-hydration-url`);e&&await import(e),this.start()}getRetryImportUrl(e){let t=new URL(e,document.baseURI);return t.searchParams.set(`astro-retry`,Date.now().toString()),t.toString()}async importWithRetry(e){try{return await import(e)}catch(t){return await new Promise(e=>setTimeout(e,1e3)),import(this.getRetryImportUrl(e))}}handleHydrationError(e){let t=this.getAttribute(`component-url`),n=new CustomEvent(`astro:hydration-error`,{cancelable:!0,bubbles:!0,composed:!0,detail:{error:e,componentUrl:t}});this.dispatchEvent(n)&&console.error(`[astro-island] Error hydrating ${t}`,e)}async start(){let e=JSON.parse(this.getAttribute(`opts`)),t=this.getAttribute(`client`);if(Astro[t]===void 0)window.addEventListener(`astro:${t}`,()=>this.start(),{once:!0});else try{await Astro[t](async()=>{let e=this.getAttribute(`renderer-url`);try{let[t,{default:n}]=await Promise.all([this.importWithRetry(this.getAttribute(`component-url`)),e?this.importWithRetry(e):Promise.resolve({default:()=>()=>{}})]),r=this.getAttribute(`component-export`)||`default`;if(r.includes(`.`)){this.Component=t;for(let e of r.split(`.`)){if(i.has(e)||!this.Component||typeof this.Component!=`object`&&typeof this.Component!=`function`||!Object.hasOwn(this.Component,e))throw Error(`Invalid component export path: ${r}`);this.Component=this.Component[e]}}else{if(i.has(r))throw Error(`Invalid component export path: ${r}`);this.Component=t[r]}return this.hydrator=n,this.hydrate}catch(e){return this.handleHydrationError(e),()=>{}}},e,this)}catch(e){this.handleHydrationError(e)}}attributeChangedCallback(){this.hydrate()}}r(o,`observedAttributes`,[`props`]),customElements.get(`astro-island`)||customElements.define(`astro-island`,o)}})();</script><script>(function(){let e=(e,t)=>{let n=async()=>{await(await e())()};if(t.value){let e=matchMedia(t.value);e.matches?n():e.addEventListener(`change`,n,{once:!0})}};(self.Astro||(self.Astro={})).media=e,window.dispatchEvent(new Event(`astro:media`))})();</script><script type="module">var e=document.getElementById(`starlight__sidebar`),t=e?.querySelector(`sl-sidebar-state-persist`),n=`sl-sidebar-state`,r=()=>{let r=[],i=t?.dataset.hash||``;try{let e=sessionStorage.getItem(n),t=JSON.parse(e||`{}`);Array.isArray(t.open)&&t.hash===i&&(r=t.open)}catch{}return{hash:i,open:r,scroll:e?.scrollTop||0}},i=e=>{try{sessionStorage.setItem(n,JSON.stringify(e))}catch{}},a=()=>i(r()),o=(e,t)=>{let n=r();n.open[t]=e,i(n)};t?.addEventListener(`click`,e=>{if(!(e.target instanceof Element))return;let t=e.target.closest(`summary`)?.closest(`details`);if(!t)return;let n=t.querySelector(`sl-sidebar-restore`),r=parseInt(n?.dataset.index||``);isNaN(r)||o(!t.open,r)}),addEventListener(`visibilitychange`,()=>{document.visibilityState===`hidden`&&a()});</script><script type="module">var e=new ResizeObserver(e=>{for(let{target:t}of e){let e=t.scrollWidth<=t.clientWidth+1;t.toggleAttribute(`data-fits`,e),e?t.removeAttribute(`tabindex`):t.setAttribute(`tabindex`,`0`)}});for(let t of document.querySelectorAll(`main .opx-table-wrap`))e.observe(t);</script><astro-island uid="1ztUVR" prefix="r15" component-url="/_astro/Shell.BmZc4ucy.js" component-export="Shell" renderer-url="/_astro/client.DWsiTXyN.js" props="{&quot;title&quot;:[0,&quot;lock&quot;],&quot;home&quot;:[0,&quot;/&quot;],&quot;hasMenu&quot;:[0,true]}" ssr client="load" opts="{&quot;name&quot;:&quot;Shell&quot;,&quot;value&quot;:true}" await-children><div data-slot="sidebar-provider" class="opx-sidebar-provider" data-state="expanded"><div data-slot="sidebar" aria-label="Menu" role="complementary" id="_r15R_0_" data-state="expanded" data-side="left" data-collapsible="offcanvas" class="opx-sidebar"><div data-slot="sidebar-header" class="opx-sidebar__header"><a class="docs-brand" href="/">lock</a></div><div data-slot="sidebar-content" class="opx-sidebar__content opx-scroll-thin"><nav aria-label="Main"><astro-slot name="menu"><div data-slot="sidebar-group" class="opx-sidebar__group"><ul data-slot="sidebar-menu" class="opx-sidebar__menu"><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/" data-slot="sidebar-menu-button" class="opx-sidebar__menu-button">Overview</a></li><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/get-started/" data-slot="sidebar-menu-button" class="opx-sidebar__menu-button">Getting started</a></li><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/how-it-works/" data-slot="sidebar-menu-button" class="opx-sidebar__menu-button">How it works</a></li></ul></div><div data-slot="sidebar-group" class="opx-sidebar__group"><div data-slot="sidebar-group-label" class="opx-sidebar__group-label" id="pages-1">Guides</div><ul data-slot="sidebar-menu" class="opx-sidebar__menu" aria-labelledby="pages-1"><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/using/" data-slot="sidebar-menu-button" class="opx-sidebar__menu-button">Locks and approvals</a></li><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/team/" data-slot="sidebar-menu-button" class="opx-sidebar__menu-button">Teams and CI</a></li></ul></div><div data-slot="sidebar-group" class="opx-sidebar__group"><div data-slot="sidebar-group-label" class="opx-sidebar__group-label" id="pages-2">Reference</div><ul data-slot="sidebar-menu" class="opx-sidebar__menu" aria-labelledby="pages-2"><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/commands/" data-slot="sidebar-menu-button" class="opx-sidebar__menu-button">Commands</a></li><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/limits/" data-slot="sidebar-menu-button" class="opx-sidebar__menu-button">Limits and troubleshooting</a></li></ul></div><div data-slot="sidebar-group" class="opx-sidebar__group"><div data-slot="sidebar-group-label" class="opx-sidebar__group-label" id="pages-3">Project</div><ul data-slot="sidebar-menu" class="opx-sidebar__menu" aria-labelledby="pages-3"><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/changelog/" data-slot="sidebar-menu-button" data-active="true" aria-current="page" class="opx-sidebar__menu-button">Changelog</a></li><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/contributing/" data-slot="sidebar-menu-button" class="opx-sidebar__menu-button">Contributing</a></li><li data-slot="sidebar-menu-item" class="opx-sidebar__menu-item"><a href="/security/" data-slot="sidebar-menu-button" class="opx-sidebar__menu-button">Security</a></li></ul></div></astro-slot></nav></div></div><div data-slot="sidebar-inset" class="opx-sidebar-inset opx-scroll-thin"><header class="docs-bar"><button type="button" aria-label="Toggle menu" aria-expanded="true" aria-controls="_r15R_0_" data-slot="sidebar-trigger" class="opx-sidebar__icon-button opx-sidebar__trigger"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-panel-left lucide-sidebar" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path></svg></button><astro-slot name="header"><astro-island uid="ZdIETu" prefix="r11" component-url="/_astro/Search.shLRYDvv.js" component-export="Search" renderer-url="/_astro/client.DWsiTXyN.js" props="{&quot;pages&quot;:[1,[[0,{&quot;label&quot;:[0,&quot;Overview&quot;],&quot;href&quot;:[0,&quot;/&quot;]}],[0,{&quot;label&quot;:[0,&quot;Getting started&quot;],&quot;href&quot;:[0,&quot;/get-started/&quot;]}],[0,{&quot;label&quot;:[0,&quot;How it works&quot;],&quot;href&quot;:[0,&quot;/how-it-works/&quot;]}],[0,{&quot;label&quot;:[0,&quot;Locks and approvals&quot;],&quot;href&quot;:[0,&quot;/using/&quot;]}],[0,{&quot;label&quot;:[0,&quot;Teams and CI&quot;],&quot;href&quot;:[0,&quot;/team/&quot;]}],[0,{&quot;label&quot;:[0,&quot;Commands&quot;],&quot;href&quot;:[0,&quot;/commands/&quot;]}],[0,{&quot;label&quot;:[0,&quot;Limits and troubleshooting&quot;],&quot;href&quot;:[0,&quot;/limits/&quot;]}],[0,{&quot;label&quot;:[0,&quot;Changelog&quot;],&quot;href&quot;:[0,&quot;/changelog/&quot;]}],[0,{&quot;label&quot;:[0,&quot;Contributing&quot;],&quot;href&quot;:[0,&quot;/contributing/&quot;]}],[0,{&quot;label&quot;:[0,&quot;Security&quot;],&quot;href&quot;:[0,&quot;/security/&quot;]}]]],&quot;bundle&quot;:[0,&quot;/pagefind/pagefind.js&quot;]}" ssr client="load" opts="{&quot;name&quot;:&quot;Search&quot;,&quot;value&quot;:true}" await-children><div class="docs-search"><div class="opx-command-palette"><label for="_r11R_1_-input"><span>Search docs</span><span class="opx-command-palette__search"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search opx-command-palette__glyph" aria-hidden="true"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg><input type="text" data-slot="input" class="opx-control opx-field-family w-full rounded-opx-sm border-0 bg-opx-surface text-opx-text shadow-opx-ring cursor-text transition-[background-color] duration-[var(--opx-motion-duration)] ease-[var(--opx-motion-easing)] motion-reduce:transition-none opx-recipe min-h-opx-touch rounded-opx-sm px-opx-3 py-opx-3 leading-[1.45] disabled:cursor-not-allowed disabled:opacity-[var(--opx-disabled-opacity)] aria-disabled:cursor-not-allowed data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-[var(--opx-disabled-opacity)] aria-readonly:cursor-default hover:enabled:shadow-opx-ring-strong active:enabled:brightness-[0.97] data-[validation=warning]:shadow-opx-ring-strong aria-invalid:shadow-opx-ring-critical aria-busy:cursor-progress aria-busy:disabled:cursor-progress aria-busy:aria-disabled:cursor-progress data-[status=success]:text-opx-positive data-[status=failure]:text-opx-critical" id="_r11R_1_-input" role="combobox" placeholder="Search docs" aria-autocomplete="list" aria-controls="_r11R_1_-list" aria-expanded="false" value=""/></span></label><div class="opx-command-palette__list opx-scroll-thin"><div id="_r11R_1_-list" role="listbox" aria-label="Search docs" hidden="" class="opx-command-palette__options"></div><div class="opx-command-palette__state"><p></p></div></div><span class="opx-sr-only" role="status"></span></div><kbd aria-hidden="true" class="opx-kbd">/</kbd></div><!--astro:end--></astro-island><a href="https://github.com/dariodaddamio/lock" rel="me" class="sl-flex astro-n2mnl6yq"><span class="sr-only astro-n2mnl6yq">GitHub</span><svg aria-hidden="true" class="astro-n2mnl6yq astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3Z"/></svg></a><astro-island uid="ZIsgGp" prefix="r10" component-url="/_astro/ThemeButton.CWTvYjJF.js" component-export="ThemeButton" renderer-url="/_astro/client.DWsiTXyN.js" props="{}" ssr client="load" opts="{&quot;name&quot;:&quot;ThemeButton&quot;,&quot;value&quot;:true}" await-children><button aria-label="Toggle theme" type="button" data-pending="false" data-variant="ghost" data-icon-only="" class="relative inline-flex items-center justify-center gap-opx-2 rounded-opx-sm font-opx-ui font-normal leading-tight cursor-pointer touch-manipulation transition-[background-color,border-color,color,filter] duration-[var(--opx-motion-duration)] ease-[var(--opx-motion-easing)] motion-reduce:transition-none opx-recipe rounded-opx-sm font-opx-ui font-normal leading-tight cursor-pointer no-underline touch-manipulation max-w-full transition-[background-color,border-color,color,filter] duration-[var(--opx-motion-duration)] ease-[var(--opx-motion-easing)] motion-reduce:transition-none aria-busy:cursor-progress aria-busy:disabled:cursor-progress aria-busy:aria-disabled:cursor-progress aria-disabled:cursor-not-allowed disabled:cursor-not-allowed disabled:opacity-[var(--opx-disabled-opacity)] data-[disabled=true]:opacity-[var(--opx-disabled-opacity)] border-0 bg-transparent text-opx-text-muted shadow-none hover:not-disabled:not-aria-busy:not-aria-disabled:text-opx-text hover:not-disabled:not-aria-busy:not-aria-disabled:bg-[var(--opx-hover)] active:not-disabled:not-aria-busy:not-aria-disabled:text-opx-text active:not-disabled:not-aria-busy:not-aria-disabled:bg-[color-mix(in_srgb,var(--opx-surface)_82%,var(--opx-text))] size-opx-touch min-h-opx-touch w-opx-touch min-w-opx-touch p-0 shrink-0 [&amp;_svg]:size-[var(--opx-icon-md)] [&amp;_svg]:shrink-0 docs-theme"><span class="flex min-w-0 items-center justify-center opx-recipe"><span class="[grid-area:1/1] inline-flex min-w-0 max-w-full items-center justify-center gap-opx-2 [&amp;&gt;svg]:block [&amp;&gt;svg]:shrink-0 opx-recipe opx-button__content"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-moon" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path></svg><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-sun" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg></span></span></button><!--astro:end--></astro-island></astro-slot></header><astro-slot><div class="docs-columns"><main data-pagefind-body class="astro-g5ptsecz" lang="en" dir="ltr"><h1 id="_top" data-pagefind-meta="name:Changelog">Changelog</h1><div data-pagefind-ignore><astro-island uid="24W6On" prefix="r7" component-url="/_astro/Outline.D0IV7khg.js" component-export="FoldedOutline" renderer-url="/_astro/client.DWsiTXyN.js" props="{&quot;items&quot;:[1,[[0,{&quot;id&quot;:[0,&quot;v0.5.0&quot;],&quot;label&quot;:[0,&quot;0.5.0&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.4.1&quot;],&quot;label&quot;:[0,&quot;0.4.1&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.4.0&quot;],&quot;label&quot;:[0,&quot;0.4.0&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.6&quot;],&quot;label&quot;:[0,&quot;0.3.6&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.5&quot;],&quot;label&quot;:[0,&quot;0.3.5&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.4&quot;],&quot;label&quot;:[0,&quot;0.3.4&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.3&quot;],&quot;label&quot;:[0,&quot;0.3.3&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.2&quot;],&quot;label&quot;:[0,&quot;0.3.2&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.1&quot;],&quot;label&quot;:[0,&quot;0.3.1&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.0&quot;],&quot;label&quot;:[0,&quot;0.3.0&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.2.1&quot;],&quot;label&quot;:[0,&quot;0.2.1&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.2.0&quot;],&quot;label&quot;:[0,&quot;0.2.0&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.1.1&quot;],&quot;label&quot;:[0,&quot;0.1.1&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.1.0&quot;],&quot;label&quot;:[0,&quot;0.1.0&quot;]}]]]}" ssr client="media" opts="{&quot;name&quot;:&quot;FoldedOutline&quot;,&quot;value&quot;:&quot;(max-width: 74.9375rem)&quot;}" await-children><div data-slot="collapsible" data-state="closed" class="opx-collapsible docs-folded"><button type="button" data-slot="collapsible-trigger" data-state="closed" aria-expanded="false" class="opx-collapsible__trigger">On this page<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button></div><!--astro:end--></astro-island></div><div class="sl-markdown-content"><div class="docs-version"><h2 id="v0.5.0">0.5.0</h2> <span>December 26, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.5.0" aria-label="Downloads for 0.5.0 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="faster-on-windows">Faster on Windows</h3>
+<ul>
+<li>The check before a shell command is 7 to 14 times faster on Windows than in 0.4.0.<span class="docs-detail"> With 1,000
+files it takes 29 ms instead of 291 ms. Lock now reads Git's files itself instead of starting
+Git several times.</span></li>
+<li>On Windows, <code>lock install</code> lets Claude Code start Lock without Git Bash if Git ignores
+<code>.claude/settings.json</code>.<span class="docs-detail"> For a shared settings file, run <code>lock install <span class="word">--no-shell</span></code>.</span></li>
+<li>Lock can restore locked text even if a command breaks the repository, because it keeps a copy
+of every locked file while the command runs.</li>
+<li>Fixed a check that never finished when a command replaced a file with a named pipe.</li>
+</ul>
+<blockquote>
+<p><strong>Upgrading</strong></p>
+<ul>
+<li>Run <code>lock update</code>, then <code>lock install</code> in each clone on Windows.</li>
+<li>Before you run <code>lock install <span class="word">--no-shell</span></code> on a shared settings file, make sure everyone has
+Lock 0.5.0 and Claude Code 2.1.295 or later.<span class="docs-detail"> Older versions of Claude Code run commands
+unchecked if Lock is missing.</span></li>
+</ul>
+</blockquote>
+<div class="docs-version"><h2 id="v0.4.1">0.4.1</h2> <span>December 26, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.4.1" aria-label="Downloads for 0.4.1 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="security-fix">Security fix</h3>
+<ul>
+<li>Fixed a security gap where a change to Git's own stored files could hide a change to locked text.<span class="docs-detail">
+Lock now checks that the content Git returns is the content that was committed. If it isn't, Lock
+refuses the command and names the file or commit to look at.</span></li>
+<li>On Windows, the check before a command takes about 0.1 s longer.</li>
+</ul>
+<blockquote>
+<p><strong>Upgrading</strong></p>
+<p>Update <code>lock</code> on every machine and in CI. Your locks, approvals and hooks stay as they are.</p>
+</blockquote>
+<div class="docs-version"><h2 id="v0.4.0">0.4.0</h2> <span>December 23, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.4.0" aria-label="Downloads for 0.4.0 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="multiple-agents-in-one-repository">Multiple agents in one repository</h3>
+<ul>
+<li>Agents in the same repository no longer block each other.<span class="docs-detail"> Previously, a call could be refused
+after waiting too long for another agent's check.</span></li>
+<li>You can approve the same change more than once, for example when text goes from A to B, back
+to A and to B again.</li>
+<li><code>lock approve</code> shows the file, the changed lines, who asked, and what your approval allows.</li>
+<li>Lock no longer reverts unrelated Git settings that you change while an agent's command runs.</li>
+<li><code>lock check <span class="word">--base</span></code> and the GitHub Action check every commit on a branch, so they catch a
+locked change that a later commit reverts.</li>
+</ul>
+<blockquote>
+<p><strong>Upgrading</strong></p>
+<ol>
+<li>Update <code>lock</code> on every machine and in CI before anyone commits a new approval.<span class="docs-detail"> Versions up
+to 0.3.6 can't read it and block the edit or commit. Existing approvals stay valid.</span></li>
+<li>Run <code>lock install</code> in each clone to update the pre-commit hook and the Cursor hooks.<span class="docs-detail"> The
+Claude Code and Codex hooks haven't changed.</span></li>
+<li>In CI, check out with <code><span class="word">fetch-depth:</span> 0</code>.<span class="docs-detail"> The check now needs the full history.</span></li>
+</ol>
+</blockquote>
+<details class="docs-more">
+<summary>Full list of changes</summary>
+<p><strong>Approvals</strong></p>
+<ul>
+<li>Each approval has its own ID and is used up once it's committed.<span class="docs-detail"> Reverting a revert needs a new one.</span></li>
+<li>New approval files end in <code>update-lock-to-read.json</code>, which older versions show in their error message.</li>
+<li>An approval committed by an agent only counts if a person gave it in this clone or it came from a remote branch.<span class="docs-detail"> Otherwise Lock undoes the commit.</span></li>
+<li>Approvals that an agent brings in with <code>git pull</code> or a merge are no longer deleted.</li>
+<li>Added <code>lock approve <span class="word">--base</span> &lt;ref&gt;</code> to approve changes that are already committed.<span class="docs-detail"> The approval goes in a new commit.</span></li>
+<li><code>lock approve</code> includes staged changes and starts with a list of what's pending.</li>
+<li><code>lock approve</code> no longer waits for agents that have finished, or for foreground calls older than 30 minutes.</li>
+<li><code>lock approve</code> accepts <code><span class="word">--</span></code> before file names that start with a dash.</li>
+<li><code>lock approve</code> also shows the lock's note, the agent's tool and command, and the agent's message.</li>
+<li><code>lock approve</code> says when a change removes the lock but keeps the text or file.<span class="docs-detail"> This used to look like a deletion.</span></li>
+<li>Fixed color codes showing up as text in the classic Windows console.</li>
+</ul>
+<p><strong>CI</strong></p>
+<ul>
+<li><code>lock check <span class="word">--base</span></code> and the GitHub Action need an approval for each commit that changes locked text, and name the commit.<span class="docs-detail"> If you don't want the change, remove its commit, for example with <code>git rebase <span class="word">-i</span></code>.</span></li>
+<li>Failed checks print the full command to approve the change.</li>
+<li>The GitHub Action compares new branches with the default branch instead of the parent of the last commit.</li>
+<li><code>lock check</code> prints one line per change.</li>
+</ul>
+<p><strong>Agents</strong></p>
+<ul>
+<li>When a shell command breaks lock markers, Lock restores everything from the first marker to the last, keeps the rest and tells the agent.</li>
+<li>Shell commands that only mention <code>lock approve</code> or <code>lock uninstall</code>, such as a search, are no longer blocked.</li>
+<li>Commands that start outside a repository are checked in the project the agent names.</li>
+<li>When Lock restores a file, it also restores what you had staged for it, keeps existing links, doesn't write through new ones, and keeps commit hooks executable.</li>
+<li>During a merge or rebase, Lock checks an agent's commits, approvals and Git hook changes as usual.<span class="docs-detail"> Locked text in the working tree can change until the commit.</span></li>
+<li>Agents can add their own hooks after Lock's in <code>~/.codex/hooks.json</code> and <code>~/.cursor/hooks.json</code>.</li>
+<li>Lock still reverts changes to <code>core.hooksPath</code>, Git includes, hooks, hook switches, plugins and <code>env</code>, because it can't tell who made them.<span class="docs-detail"> <code>lock approve</code> can restore yours.</span></li>
+<li>A call waits up to 40 seconds for another agent's check, up from 5.<span class="docs-detail"> The error now gives the reason instead of <code>could not synchronize locked snapshots</code>.</span></li>
+<li>Calls that never report back no longer slow down every check.</li>
+</ul>
+<p><strong>Files and Git</strong></p>
+<ul>
+<li>If Lock can't read or compare something, it blocks the call and says how to fix it.<span class="docs-detail"> In a clone without the full history, run <code>git fetch <span class="word">--unshallow</span></code>.</span></li>
+<li>MDX files support markers in <code>{/* */}</code>.<span class="docs-detail"> MDX 2 and later reject <code><span class="word">&lt;!--</span> <span class="word">--&gt;</span></code>, which was the only option.</span></li>
+<li>Linked worktrees are checked like the main one.</li>
+<li>On macOS and Linux, fixed locks on files with a backslash or colon in the name, or a space at either end.</li>
+</ul>
+<p><strong>Setup</strong></p>
+<ul>
+<li>Added support for Husky 9.<span class="docs-detail"> The check goes in <code>.husky/pre-commit</code>, which you commit, instead of a file that Husky overwrites. Once Husky is set up, agents can install packages and add steps after the check.</span></li>
+<li><code>lock install</code> puts its check first in the pre-commit hook, because an earlier command could end the hook.</li>
+<li><code>lock doctor</code> reports hooks it doesn't recognize as not verified, so it may fail where it passed before.<span class="docs-detail"> <code>lock install</code> usually fixes this.</span></li>
+<li><code>lock install</code> only asks you to restart Codex and Cursor.<span class="docs-detail"> Claude Code loads new hooks automatically.</span></li>
+<li>When Lock isn't installed, the Cursor hooks say where to get it.<span class="docs-detail"> On Windows, PowerShell still shows its own error.</span></li>
+<li>You can paste the commands that Lock prints even if a file name contains spaces or quotes.</li>
+<li>Added <code>LOCK_TRACE=1</code>, which prints the duration of each step of a hook.</li>
+<li>Rewrote the documentation for new users.</li>
+</ul>
+</details>
+<div class="docs-version"><h2 id="v0.3.6">0.3.6</h2> <span>November 29, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.3.6" aria-label="Downloads for 0.3.6 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="protection-against-forged-approvals">Protection against forged approvals</h3>
+<ul>
+<li>Shell commands and MCP tools can no longer change Lock's own records, for example to forge an
+approval or stop Lock from restoring text.</li>
+<li>Agents can no longer delete the hooks in <code>~/.codex/hooks.json</code> and <code>~/.cursor/hooks.json</code>.</li>
+<li><code>lock update</code> installs the latest version, and <code>lock update <span class="word">--check</span></code> only checks for one.</li>
+<li>Edits that reach a locked file through a hard link are reverted.</li>
+<li>A pull, checkout or merge can update Git hooks that are part of the repository.<span class="docs-detail"> Lock still
+undoes other changes to them.</span></li>
+</ul>
+<blockquote>
+<p><strong>Upgrading</strong></p>
+<p>The first call after the upgrade may revert unapproved changes to locked text and drop open
+approvals once, because copies from older versions aren't sealed.</p>
+</blockquote>
+<div class="docs-version"><h2 id="v0.3.5">0.3.5</h2> <span>November 29, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.3.5" aria-label="Downloads for 0.3.5 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="fix-for-cursor-on-windows">Fix for Cursor on Windows</h3>
+<p>Fixed Lock refusing every call in Cursor on Windows, even file reads, when Windows PowerShell adds
+a UTF-8 byte-order mark to the input. Input that isn't JSON is still refused.</p>
+<div class="docs-version"><h2 id="v0.3.4">0.3.4</h2> <span>November 19, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.3.4" aria-label="Downloads for 0.3.4 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="support-for-codex-code-mode">Support for Codex code mode</h3>
+<ul>
+<li>Fixed edits in Codex code mode bypassing locks.<span class="docs-detail"> Lock now reads the scripts that Codex 0.170 uses
+to send edits.</span></li>
+<li>If Lock can't read the command of a shell tool, it checks what the tool changed.</li>
+<li>Files that only mention <code>LOCKED:</code>, for example in a string, no longer count as locked, so
+edits to them aren't refused.</li>
+<li>Edits are checked in the repository they change, even if they use a full path or start in a
+different directory.</li>
+<li>Fixed duplicate hooks deleting each other's copies of locked files.</li>
+</ul>
+<div class="docs-version"><h2 id="v0.3.3">0.3.3</h2> <span>November 12, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.3.3" aria-label="Downloads for 0.3.3 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="eight-security-fixes">Eight security fixes</h3>
+<ul>
+<li>Agents can no longer disable the pre-commit hook by replacing it with an edit.</li>
+<li>Fixed forged records that showed a harmless change in <code>lock approve</code> and approved a different
+one.</li>
+<li>If a check hangs, Lock blocks the call instead of letting it run.</li>
+<li>Added <code>lock doctor</code>, which checks your setup and simulates an edit to a locked file.</li>
+<li><code>lock approve</code> asks about each change.<span class="docs-detail"> You answer yes, no, all or quit instead of typing the
+lock's ID.</span></li>
+</ul>
+<blockquote>
+<p><strong>Upgrading</strong></p>
+<ol>
+<li>Run <code>lock install</code> again.<span class="docs-detail"> It adds new hooks for Claude Code and Cursor.</span></li>
+<li>In Claude Code's Auto mode, use <code>lock approve</code> in your terminal.<span class="docs-detail"> The prompt in the chat is
+turned off there, because Auto mode may answer it for you.</span></li>
+</ol>
+</blockquote>
+<details class="docs-more">
+<summary>Full list of changes</summary>
+<p><strong>Security</strong></p>
+<ul>
+<li>Edit tools can't change <code>.git/hooks</code>, the <code>core.hooksPath</code> directory or <code>.git/lock</code>, including through worktrees, links and <code>..</code> (GHSA-c27m-6526-rg4f).</li>
+<li>Records whose text and hash don't match are dropped (GHSA-52p5-gr35-gwcg).</li>
+<li>Edits from a nested repository or submodule are also checked against the repositories around it (GHSA-4wh2-7r58-rg32).</li>
+<li>Checks that hang are refused after 50 seconds, before the agent's own timeout (GHSA-8fjv-27gv-5754).</li>
+<li>Changes to <code>.gitattributes</code> can't hide locked files from the check after a shell command (GHSA-vjh5-qxfr-f5mr).</li>
+<li>Approving in the chat is turned off in Claude Code's Auto mode (GHSA-g8jm-gmmr-hqcr).</li>
+<li>Shell commands that fail, time out or are interrupted are checked.<span class="docs-detail"> In Codex, this happens at the end of the turn (GHSA-m72r-gjm9-c2jc).</span></li>
+<li>Agents can't edit agent settings and hook files, except <code>permissions</code> in <code>.claude/settings.json</code> (GHSA-xcqv-xx5x-95p5).</li>
+</ul>
+<p><strong>Approvals</strong></p>
+<ul>
+<li><code>lock approve</code> accepts <code>y</code>, <code>n</code> or Enter, <code>a</code> for all remaining changes, and <code>q</code>, and asks again if you type anything else.<span class="docs-detail"> <code>a</code> lists the changes and asks you to confirm.</span></li>
+<li><code>lock approve</code> ends with the number of approved and skipped changes, and the files to commit.</li>
+<li><code>lock approve</code> respects <code>NO_COLOR</code> and <code>TERM=dumb</code>.</li>
+<li>Fixed edits approved in the chat being reverted while another tool runs (#7).</li>
+</ul>
+<p><strong>Performance and files</strong></p>
+<ul>
+<li>Read-only tools, such as Read and Grep, skip the copy of locked files again (#7).</li>
+<li>Lock only copies locked files that differ from the last commit (#7).</li>
+<li>Fixed a byte-order mark before a marker on line 1 hiding the lock (#8).</li>
+<li><code>lock check</code>, <code>lock doctor</code> and the hook warn about <code>LOCKED:</code> in unsupported file types (#8).</li>
+</ul>
+<p><strong>Setup</strong></p>
+<ul>
+<li><code>lock install</code> prints the next steps, and the <code>.gitignore</code> lines to add if Git ignores a hook file.</li>
+<li><code>lock doctor</code> checks the PATH, the pre-commit hook, ignored files, <code>.locks</code>, the markers, and the hooks of each agent on this machine.<span class="docs-detail"> It changes nothing and exits with an error if a check fails.</span></li>
+<li>Added a documentation site, including what Lock can't prevent (#9).</li>
+</ul>
+</details>
+<div class="docs-version"><h2 id="v0.3.2">0.3.2</h2> <span>October 30, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.3.2" aria-label="Downloads for 0.3.2 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="faster-edits-to-locked-files">Faster edits to locked files</h3>
+<ul>
+<li>Edits to locked files are as fast as in 0.2 again, after a slowdown in 0.3.0.</li>
+<li>Fixed locks in files with quotes or backslashes in their names.</li>
+<li>If Lock can't list the locks, it stops instead of continuing as if there were none.</li>
+<li>The GitHub Action verifies its download against <code>SHA256SUMS</code>.</li>
+<li>Identical commands that run at the same time each get their own copy of the locked files, and
+locked binary files are compared byte for byte.</li>
+</ul>
+<div class="docs-version"><h2 id="v0.3.1">0.3.1</h2> <span>October 30, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.3.1" aria-label="Downloads for 0.3.1 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="fix-for-moved-and-deleted-files">Fix for moved and deleted files</h3>
+<p>When an agent moves or deletes a locked file, for example with <code>git mv</code>, Lock restores it and also
+unstages the move. It tells the agent that the move was undone and that a copy is still at the new
+path.</p>
+<div class="docs-version"><h2 id="v0.3.0">0.3.0</h2> <span>October 30, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.3.0" aria-label="Downloads for 0.3.0 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="fixes-from-an-external-audit">Fixes from an external audit</h3>
+<ul>
+<li>Each approval works only once.<span class="docs-detail"> You can't reuse it after it's committed.</span></li>
+<li>Alternative spellings of a path can't bypass a lock.<span class="docs-detail"> This covers different casing on Windows and
+macOS, and symbolic links.</span></li>
+<li>If an agent's command deletes Lock's copies, fakes a merge, or changes or skips the pre-commit
+hook, Lock undoes it.</li>
+<li>If Lock crashes, the call is refused instead of going through.</li>
+</ul>
+<details class="docs-more">
+<summary>Full list of changes</summary>
+<ul>
+<li>Paths such as <code>./catalog.json</code> in the list of locked files now lock <code>catalog.json</code>.</li>
+<li>Claude Code settings are compared by content, so changing <code>disableAllHooks</code> from <code>false</code> to <code>true</code> is refused.</li>
+<li>Tools are matched by their full name, so a tool named <code>x.read</code> doesn't count as a read.</li>
+<li>Locked text in files that aren't valid UTF-8 is compared and restored byte for byte.<span class="docs-detail"> The rest of the file keeps its bytes and line endings.</span></li>
+</ul>
+</details>
+<div class="docs-version"><h2 id="v0.2.1">0.2.1</h2> <span>October 30, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.2.1" aria-label="Downloads for 0.2.1 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="fix-for-short-paths-on-windows">Fix for short paths on Windows</h3>
+<p>Fixed agents being able to turn off the hooks on Windows through a settings file whose folder was
+written in its short form, such as <code>RUNNER~1</code>.</p>
+<div class="docs-version"><h2 id="v0.2.0">0.2.0</h2> <span>October 30, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.2.0" aria-label="Downloads for 0.2.0 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="approvals-for-your-own-edits">Approvals for your own edits</h3>
+<ul>
+<li>Every commit that changes locked text needs an approval, including your own.<span class="docs-detail"> Lock can't tell
+your edits from those of an agent without hooks.</span></li>
+<li>All agent tools are checked, including MCP tools.<span class="docs-detail"> If Lock can't read a call, it checks what the
+tool changed.</span></li>
+<li>Background commands are checked again at the end of the turn.</li>
+<li>Agents can't turn off or change the hooks, or point Git away from the pre-commit hook.</li>
+<li><code>lock approve</code> warns you if an agent's command is running, because approvals made during a
+command are undone when it ends.</li>
+</ul>
+<blockquote>
+<p><strong>Upgrading</strong></p>
+<ol>
+<li>Run <code>lock install</code> again.</li>
+<li>In Codex, open <code>/hooks</code> and trust the hooks again.</li>
+<li>Run <code>lock approve</code> before you commit your own edits to locked text.</li>
+</ol>
+</blockquote>
+<div class="docs-version"><h2 id="v0.1.1">0.1.1</h2> <span>October 29, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.1.1" aria-label="Downloads for 0.1.1 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="fixes-for-cursor-and-codex-on-windows">Fixes for Cursor and Codex on Windows</h3>
+<ul>
+<li>Shell commands in Cursor are now checked.</li>
+<li>Cursor's agent is told when Lock restores locked text.</li>
+<li>The hooks run in Codex on Windows.</li>
+<li>You can install the <code>lock</code> command from crates.io with <code>cargo install <span class="word">lock-hook</span></code>.</li>
+</ul>
+<blockquote>
+<p><strong>Upgrading</strong></p>
+<p>Run <code>lock install</code> again.</p>
+</blockquote>
+<div class="docs-version"><h2 id="v0.1.0">0.1.0</h2> <span>October 29, 2026</span> <a href="https://github.com/dariodaddamio/lock/releases/tag/v0.1.0" aria-label="Downloads for 0.1.0 on GitHub" data-pagefind-ignore>Downloads</a></div>
+<h3 id="first-release">First release</h3>
+<ul>
+<li>Lock blocks edits to locked text from Claude Code, Codex and Cursor before they're written.</li>
+<li>If a shell command changes locked text, Lock restores that text and keeps the rest.</li>
+<li>You approve changes in the Claude Code chat, or with <code>lock approve</code>, which shows a diff.</li>
+<li>Commits with an unapproved change by an agent are blocked.<span class="docs-detail"> Your own edits are recorded as yours.</span></li>
+<li><code>lock check <span class="word">--base</span></code> and the GitHub Action check each pull request.</li>
+</ul>
+<p><code>lock install</code> adds the hooks and <code>lock uninstall</code> removes them. Downloads for macOS, Linux and
+Windows include checksums.</p>
+</div><footer data-pagefind-ignore><nav class="docs-neighbours" aria-label="Pagination"><a aria-label="Previous page: Limits and troubleshooting" href="/limits/" rel="prev" data-pending="false" data-variant="ghost" class="relative inline-flex items-center justify-center gap-opx-2 rounded-opx-sm font-opx-ui font-normal leading-tight cursor-pointer touch-manipulation transition-[background-color,border-color,color,filter] duration-[var(--opx-motion-duration)] ease-[var(--opx-motion-easing)] motion-reduce:transition-none opx-recipe rounded-opx-sm font-opx-ui font-normal leading-tight cursor-pointer no-underline touch-manipulation max-w-full transition-[background-color,border-color,color,filter] duration-[var(--opx-motion-duration)] ease-[var(--opx-motion-easing)] motion-reduce:transition-none aria-busy:cursor-progress aria-busy:disabled:cursor-progress aria-busy:aria-disabled:cursor-progress aria-disabled:cursor-not-allowed disabled:cursor-not-allowed disabled:opacity-[var(--opx-disabled-opacity)] data-[disabled=true]:opacity-[var(--opx-disabled-opacity)] border-0 bg-transparent text-opx-text-muted shadow-none hover:not-disabled:not-aria-busy:not-aria-disabled:text-opx-text hover:not-disabled:not-aria-busy:not-aria-disabled:bg-[var(--opx-hover)] active:not-disabled:not-aria-busy:not-aria-disabled:text-opx-text active:not-disabled:not-aria-busy:not-aria-disabled:bg-[color-mix(in_srgb,var(--opx-surface)_82%,var(--opx-text))] min-h-opx-touch px-opx-4 py-opx-2 text-opx-md"><span class="flex min-w-0 items-center justify-center opx-recipe"><span class="[grid-area:1/1] inline-flex min-w-0 max-w-full items-center justify-center gap-opx-2 [&amp;&gt;svg]:block [&amp;&gt;svg]:shrink-0 opx-recipe opx-button__content"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left" aria-hidden="true"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg><span class="opx-button__words">Limits and troubleshooting</span></span></span></a><a aria-label="Next page: Contributing" href="/contributing/" rel="next" data-pending="false" data-variant="ghost" class="relative inline-flex items-center justify-center gap-opx-2 rounded-opx-sm font-opx-ui font-normal leading-tight cursor-pointer touch-manipulation transition-[background-color,border-color,color,filter] duration-[var(--opx-motion-duration)] ease-[var(--opx-motion-easing)] motion-reduce:transition-none opx-recipe rounded-opx-sm font-opx-ui font-normal leading-tight cursor-pointer no-underline touch-manipulation max-w-full transition-[background-color,border-color,color,filter] duration-[var(--opx-motion-duration)] ease-[var(--opx-motion-easing)] motion-reduce:transition-none aria-busy:cursor-progress aria-busy:disabled:cursor-progress aria-busy:aria-disabled:cursor-progress aria-disabled:cursor-not-allowed disabled:cursor-not-allowed disabled:opacity-[var(--opx-disabled-opacity)] data-[disabled=true]:opacity-[var(--opx-disabled-opacity)] border-0 bg-transparent text-opx-text-muted shadow-none hover:not-disabled:not-aria-busy:not-aria-disabled:text-opx-text hover:not-disabled:not-aria-busy:not-aria-disabled:bg-[var(--opx-hover)] active:not-disabled:not-aria-busy:not-aria-disabled:text-opx-text active:not-disabled:not-aria-busy:not-aria-disabled:bg-[color-mix(in_srgb,var(--opx-surface)_82%,var(--opx-text))] min-h-opx-touch px-opx-4 py-opx-2 text-opx-md docs-neighbours__next"><span class="flex min-w-0 items-center justify-center opx-recipe"><span class="[grid-area:1/1] inline-flex min-w-0 max-w-full items-center justify-center gap-opx-2 [&amp;&gt;svg]:block [&amp;&gt;svg]:shrink-0 opx-recipe opx-button__content"><span class="opx-button__words">Contributing</span><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-right" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></span></span></a></nav></footer></main><aside class="docs-contents"><astro-island uid="1hkx2Y" prefix="r9" component-url="/_astro/Outline.D0IV7khg.js" component-export="Outline" renderer-url="/_astro/client.DWsiTXyN.js" props="{&quot;items&quot;:[1,[[0,{&quot;id&quot;:[0,&quot;v0.5.0&quot;],&quot;label&quot;:[0,&quot;0.5.0&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.4.1&quot;],&quot;label&quot;:[0,&quot;0.4.1&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.4.0&quot;],&quot;label&quot;:[0,&quot;0.4.0&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.6&quot;],&quot;label&quot;:[0,&quot;0.3.6&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.5&quot;],&quot;label&quot;:[0,&quot;0.3.5&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.4&quot;],&quot;label&quot;:[0,&quot;0.3.4&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.3&quot;],&quot;label&quot;:[0,&quot;0.3.3&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.2&quot;],&quot;label&quot;:[0,&quot;0.3.2&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.1&quot;],&quot;label&quot;:[0,&quot;0.3.1&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.3.0&quot;],&quot;label&quot;:[0,&quot;0.3.0&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.2.1&quot;],&quot;label&quot;:[0,&quot;0.2.1&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.2.0&quot;],&quot;label&quot;:[0,&quot;0.2.0&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.1.1&quot;],&quot;label&quot;:[0,&quot;0.1.1&quot;]}],[0,{&quot;id&quot;:[0,&quot;v0.1.0&quot;],&quot;label&quot;:[0,&quot;0.1.0&quot;]}]]]}" ssr client="media" opts="{&quot;name&quot;:&quot;Outline&quot;,&quot;value&quot;:&quot;(min-width: 75rem)&quot;}" await-children><nav aria-label="On this page" class="opx-section-navigator" style="inline-size:min(100%, 18rem);max-inline-size:100%"><div class="opx-section-navigator__heading"><p class="opx-section-navigator__title">On this page</p></div><section class="opx-section-navigator__viewport opx-scroll-thin"><ul class="opx-section-navigator__list"><li aria-hidden="true" role="presentation" class="opx-section-navigator__marker" data-visible="false"></li><li class="opx-section-navigator__item"><a href="#v0.5.0" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.5.0</a></li><li class="opx-section-navigator__item"><a href="#v0.4.1" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.4.1</a></li><li class="opx-section-navigator__item"><a href="#v0.4.0" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.4.0</a></li><li class="opx-section-navigator__item"><a href="#v0.3.6" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.3.6</a></li><li class="opx-section-navigator__item"><a href="#v0.3.5" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.3.5</a></li><li class="opx-section-navigator__item"><a href="#v0.3.4" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.3.4</a></li><li class="opx-section-navigator__item"><a href="#v0.3.3" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.3.3</a></li><li class="opx-section-navigator__item"><a href="#v0.3.2" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.3.2</a></li><li class="opx-section-navigator__item"><a href="#v0.3.1" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.3.1</a></li><li class="opx-section-navigator__item"><a href="#v0.3.0" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.3.0</a></li><li class="opx-section-navigator__item"><a href="#v0.2.1" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.2.1</a></li><li class="opx-section-navigator__item"><a href="#v0.2.0" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.2.0</a></li><li class="opx-section-navigator__item"><a href="#v0.1.1" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.1.1</a></li><li class="opx-section-navigator__item"><a href="#v0.1.0" class="opx-section-navigator__link" style="padding-inline-start:calc(var(--opx-space-3) * 1)">0.1.0</a></li></ul></section></nav><!--astro:end--></astro-island></aside></div></astro-slot></div></div><!--astro:end--></astro-island><noscript><style>.opx-sidebar{position:static !important;width:auto !important;height:auto !important;transform:none !important;visibility:visible !important}.opx-sidebar-provider{display:block !important}.docs-bar,.docs-folded{display:none !important}</style></noscript></body></html>
