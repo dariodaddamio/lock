@@ -21,6 +21,9 @@ path = "src/main.rs"
 # OS-backed snapshot coordination while retaining the Rust 1.88 minimum.
 fs2 = "0.4.3"
 serde_json = { version = "1", features = ["preserve_order"] }
+# Names git objects as git does, and like git it notices content that was built to share its
+# name with another one.
+sha1-checked = "0.10"
 sha2 = "0.10"
 
 [profile.release]

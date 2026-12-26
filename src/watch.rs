@@ -786,6 +786,15 @@ impl Snapshot {
                 None => None,
             };
             return match committed {
+                // git reads folders without a look at their hash, so a call can write one
+                // that leads to another file.
+                Some(bytes)
+                    if recorded.is_some() && fingerprint(Some(&bytes)).as_deref() != recorded =>
+                {
+                    Err(format!(
+                        "git does not return {path} as it was in the commit before this call. Run `git fsck` to see what is damaged"
+                    ))
+                }
                 Some(bytes) => Ok(Some(Some(bytes))),
                 None => Err(format!("the commit before this call does not have {path}")),
             };
