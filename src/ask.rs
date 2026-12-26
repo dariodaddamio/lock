@@ -134,7 +134,7 @@ fn answered_automatically(root: &Path) -> bool {
         }
     }
     files.iter().any(|file| {
-        fs::read(file)
+        crate::paths::read(file)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .is_some_and(|value| answers_edits(&value))
@@ -142,7 +142,7 @@ fn answered_automatically(root: &Path) -> bool {
 }
 
 fn installed_plugins(dir: &Path) -> Vec<PathBuf> {
-    let Some(list) = fs::read(dir.join("plugins/installed_plugins.json"))
+    let Some(list) = crate::paths::read(dir.join("plugins/installed_plugins.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
     else {
@@ -268,7 +268,7 @@ pub fn save(root: &Path, session: &str, call: &str, asks: &[Ask]) -> Result<(), 
 
 /// A lock's state on disk, fingerprinted the way the hook fingerprints a proposal.
 fn state(root: &Path, path: &str, id: &str) -> Option<String> {
-    lock_state(path, id, &fs::read(root.join(path)).ok()?)
+    lock_state(path, id, &crate::paths::read(root.join(path)).ok()?)
 }
 
 /// After an edit ran: records each change that the person approved in the prompt. A
@@ -276,7 +276,7 @@ fn state(root: &Path, path: &str, id: &str) -> Option<String> {
 /// nothing.
 pub fn confirm(root: &Path, call: &str) -> Result<Option<String>, String> {
     let file = ticket(root, call);
-    let Ok(bytes) = fs::read(&file) else {
+    let Ok(bytes) = crate::paths::read(&file) else {
         return Ok(None);
     };
     let record: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
@@ -334,7 +334,7 @@ pub fn expecting(root: &Path, path: &str, id: &str, after: Option<&str>) -> bool
         return false;
     };
     for entry in entries.flatten() {
-        let Ok(bytes) = fs::read(entry.path()) else {
+        let Ok(bytes) = crate::paths::read(entry.path()) else {
             continue;
         };
         let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
@@ -363,7 +363,7 @@ pub fn prune(root: &Path, session: &str) {
             continue;
         };
         for entry in entries.flatten() {
-            let record = fs::read(entry.path())
+            let record = crate::paths::read(entry.path())
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
             let field = |key: &str| record.as_ref().and_then(|value| value.get(key).cloned());

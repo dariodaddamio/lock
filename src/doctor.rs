@@ -4,8 +4,8 @@
 
 use crate::hook::{self, Host, Outcome};
 use crate::install::{
-    AGENT_FILES, can_start, commit_script, git_hooks_dir, husky_off, husky_runs, husky_scripts,
-    runs_check, runs_lock,
+    AGENT_FILES, blocks_on_failure, can_start, commit_script, git_hooks_dir, has_no_shell_hook,
+    husky_off, husky_runs, husky_scripts, runs_check, runs_lock,
 };
 use crate::repo::{View, WHOLE_FILE, git_text, inventory};
 use crate::{pending, repo};
@@ -271,7 +271,25 @@ fn check_agent_file(path: &Path, agent: &str, file: &str, contract: &str) -> Res
             "Remove `disableAllHooks` from that file.",
         ));
     }
+    if agent == "Claude Code" && has_no_shell_hook(&settings) && blocks_on_failure() == Some(false)
+    {
+        return Err(Check::fail(
+            format!(
+                "{file} starts lock without a shell, and this Claude Code is too old for that: it runs commands and edits unchecked when lock is missing"
+            ),
+            "Update Claude Code with `claude update`, or remove the lock hooks from that file and run `lock install --claude`.",
+        ));
+    }
     if missing.is_empty() {
+        // `lock install --no-shell` refuses in this case, so the check does not pass over it.
+        if agent == "Claude Code" && has_no_shell_hook(&settings) && blocks_on_failure().is_none() {
+            return Err(Check::warn(
+                format!(
+                    "{file} starts lock without a shell, and `claude --version` does not say whether this Claude Code blocks when lock is missing"
+                ),
+                "Run `lock doctor` where `claude` is on your PATH. Claude Code 2.1.295 or later blocks.",
+            ));
+        }
         Ok(())
     } else {
         Err(Check::fail(

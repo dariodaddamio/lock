@@ -1,14 +1,14 @@
-# Build and deploy the docs/ Astro site to GitHub Pages.
+# Publishes the documentation at lock.dariodaddamio.com.
+#
+# The site is built with Opifex, a design system that is not public yet, so this workflow
+# can't build it. The finished pages are on the branch `site`. docs/ still has the sources of
+# the site before, and gets the new ones when Opifex is public.
+#
 # Repository Settings → Pages → Source must be "GitHub Actions".
 
 name: Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "docs/**"
-      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -21,21 +21,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: withastro/action@v4
-        with:
-          path: ./docs
-          node-version: 22
-
   deploy:
-    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
       - id: deployment
         uses: actions/deploy-pages@v4
