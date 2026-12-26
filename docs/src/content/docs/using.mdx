@@ -1,0 +1,180 @@
+---
+title: Lock text, change it and approve a change
+description: Put two comment lines around text to lock it, and run lock approve in your own terminal to let one exact change through.
+---
+
+import Flow from 'docs-theme/Flow.astro';
+
+| You want to | You do this |
+| --- | --- |
+| Lock some text | Ask your agent, or [add two markers](#lock-text) |
+| Let the agent change locked text | Ask for the change and [approve it](#approve-an-agents-change) |
+| Change locked text yourself | Edit it, run `lock approve`, and [commit both](#commit-the-change-with-its-approval) |
+| Remove a lock | [Delete its markers and approve that](#remove-a-lock) |
+| Move a locked file | [Move it, approve once and commit](#move-or-rename-locked-text) |
+
+## Lock text
+
+A marker is a comment line with `LOCKED:`, an id, and `START` or `END`. The two markers and all lines between them are locked. A new lock needs no approval, because it only adds protection.
+
+```ts title="A locked region"
+/* LOCKED: pricing-copy START Approved launch copy. Ask before changing. */
+export const tagline = "Pay for what you ship.";
+/* LOCKED: pricing-copy END */
+```
+
+The id is the name that you pass to `lock approve`. The text after `START` is a note for people, and `lock approve` shows it.
+
+- A marker is the first thing on its line. Only spaces may come before it.
+- An id uses lowercase letters, digits and hyphens, and is unique in its file.
+- One region cannot start inside another.
+- In Markdown, MDX, HTML, SVG and XML, a marker inside a fenced code block is an example and locks nothing.
+- A UTF-8 byte-order mark before a marker on line 1 is ignored.
+
+To lock a whole file, add its path from the root of the repository to `.locks/files.json`. Any change to it then needs an approval, and so does deleting it. An agent can add a path to this list but cannot remove one.
+
+```json title=".locks/files.json"
+{ "files": ["public/catalog.json"] }
+```
+
+`lock list` prints each lock that Lock recognizes, so run it after you add markers:
+
+```text title="From lock list"
+public/catalog.json :: file
+src/pricing.ts :: pricing-copy
+```
+
+## File types
+
+Lock goes by the file extension. It does not check that a comment style is valid in your language, so `//` in a `.css` file counts as a marker although CSS has no such comment.
+
+| Extension | How you write the markers |
+| --- | --- |
+| `.js` `.mjs` `.cjs` `.jsx` `.ts` `.mts` `.cts` `.tsx` `.css` `.scss` `.less` | `/* */`, `//`, or `{/* */}` in JSX |
+| `.rs` `.go` `.java` `.kt` `.kts` `.swift` `.c` `.h` `.cc` `.cpp` `.hpp` `.cs` `.php` `.scala` `.dart` `.groovy` `.zig` | `/* */` or `//` |
+| `.md` `.markdown` `.html` `.htm` `.svg` `.xml` | `<!-- -->` |
+| `.mdx` | `{/* */}`. `<!-- -->` works too, but MDX 2 and later reject it as a syntax error. |
+| `.vue` `.svelte` `.astro` | `<!-- -->`, `/* */`, `//`, or `{/* */}` |
+| `.py` `.rb` `.pl` `.r` `.ex` `.exs` `.sh` `.bash` `.zsh` `.ps1` `.psm1` `.yaml` `.yml` `.toml` `.tf` `.hcl` `.nix` | `#` |
+| `.sql` `.lua` `.hs` `.elm` | `--` |
+| Any other file, such as `.json`, `.tfvars`, an image or a Dockerfile | None. Lock the whole file. |
+
+If you put `LOCKED:` in a file that cannot hold markers, it locks nothing. `lock check`, `lock doctor` and the agent hook warn you about it.
+
+## Approve an agent's change
+
+Only Claude Code can show a hook's question to you, so the place depends on where the change came from.
+
+| Where the change came from | Where you approve it |
+| --- | --- |
+| Claude Code's edit tools, in the Manual or Accept edits mode | In the chat |
+| Claude Code in any other mode, such as Plan, Auto or Bypass permissions | `lock approve` |
+| A shell command, or an MCP tool that Lock cannot read as an edit | `lock approve` |
+| Codex or Cursor | `lock approve` |
+| Your own edit | `lock approve` |
+
+### In the Claude Code chat
+
+<Flow
+  label="Approving an edit in the chat"
+  steps={[
+    { title: 'First edit', text: 'Lock refuses it and shows the file, the lock and the lines.' },
+    { title: 'The agent asks', text: 'Do you want this change?', exit: { title: 'No', text: 'The file stays as it was.' } },
+    { title: 'Same edit again', text: 'Claude Code opens its own prompt with the diff.', exit: { title: 'No', text: 'Lock records nothing.' } },
+    { title: 'Yes', text: 'The edit goes through, and Lock writes the approval.', main: true },
+  ]}
+  caption="The first refusal is there because Claude Code's prompt does not say that the text is locked."
+/>
+
+A second edit that differs from the first counts as a new change and is refused once too. In the Auto and Bypass permissions modes, Claude Code may answer the prompt without you, so Lock refuses the edit every time and names the `lock approve` command to run. It does the same when a `PermissionRequest` hook in your settings or plugins could answer for you.
+
+### In your terminal
+
+Run `lock approve` inside the repository, in a terminal of your own. It lists the waiting changes and then shows each one: the file, the lock with its lines and its note, who asked, the diff, and what a yes allows.
+
+| You type | What happens |
+| --- | --- |
+| `y`, `yes` or `approve` | Records this exact change |
+| `n`, or only Enter | Skips this change. It stays locked. |
+| `a` | Lists this change and the ones after it, at most 15 by name, and asks `Approve all N remaining changes? [y/n]` |
+| `q` | Skips this change and all that remain |
+
+Any other key records nothing, and Lock asks again. To see only some changes, name a lock or a path:
+
+```sh title="Approve some changes"
+lock approve pricing-copy
+lock approve public/catalog.json --reason "New launch prices"
+```
+
+Then tell the agent to retry the same edit, or to run the same command again.
+
+| Lock says | Why, and what to do |
+| --- | --- |
+| "needs a person at an interactive terminal" | The input is piped, or the `CI` variable is set. An agent's command that starts `lock approve` is refused before it runs. |
+| An agent command is running | Wait until the agent's turn ends. An agent could fake a terminal, so Lock deletes each approval that appears while its command runs. |
+| "Nothing to approve" | Each change has its approval, or none matches the name that you typed. For a change that is already committed, add [`--base`](/team/#when-the-check-fails). |
+
+## Commit the change with its approval
+
+An approval is a new file, so `git commit -a` leaves it out and the commit is refused. Add both by name:
+
+```sh title="Commit both files"
+git status -uall
+git add -- src/pricing.ts .locks/approvals/<approval-file>.json
+git diff --cached
+git commit -m "New tagline"
+```
+
+`git status -uall` lists the name of the approval file. Without the approval, the commit stops:
+
+```text title="The commit check"
+Lock: 1 locked change has no approval:
+  src/pricing.ts  "pricing-copy"  1 line changed
+Approve in your own terminal with `lock approve pricing-copy`, then commit again.
+```
+
+If an agent commits your edit, it needs the same two files.
+
+## How long an approval lasts
+
+An approval allows one exact change and has no end date. It stores a fingerprint (SHA-256) of the text before and after, so an edit that differs by one character is refused again.
+
+| Approval | What it still allows |
+| --- | --- |
+| Not committed yet | Its change, until you delete the file from `.locks/approvals/` |
+| Committed | Nothing. The new text is now the locked text. |
+
+A used approval stays used, also when somebody copies its file or reverts a commit twice. If text goes from A to B, back to A and to B again, each of the three changes needs its own approval. An approval moves with its change through a rebase, a merge, a squash merge or a cherry-pick, and counts once on each branch. When two people approve the same change on two branches, both branches can be merged.
+
+## Remove a lock
+
+Delete the two marker lines, run `lock approve`, and commit both. For a whole file, delete its path from `.locks/files.json`. You can ask an agent to delete marker lines and approve that edit, but only you can take a path off the list.
+
+`lock approve` says what goes away: "removes the lock; the text inside it stays" and "removes the lock; the file stays", or "removes the lock and the text inside it" and "deletes the file". Once the lock is gone, agents can change what stays.
+
+## Move or rename locked text
+
+A move counts as removing the lock from its old path. Markers move with the text. A whole-file lock is a path in a list and stays behind.
+
+| Who moves it | What happens |
+| --- | --- |
+| An agent, with an edit tool or a patch | The call is refused, and nothing changes. |
+| An agent, with a command such as `git mv` | Lock puts the file back at its old path and unstages the deletion. The copy at the new path stays, staged as a new file. |
+| An agent, with a commit, even with `--no-verify` | The commit is refused or undone. |
+| You, a file with markers | Run `lock approve`, and stage the move and the approval. The text is locked at the new path if the new file type can hold markers. |
+| You, a file that is locked as a whole | Also replace the old path in `.locks/files.json` and stage the list. If you do not, the file at the new path is not locked. |
+
+A copy needs no approval, because the original stays locked. Text that you copy with both markers is locked in its new place too. A copy of a whole-file lock is not, until you add its path to the list.
+
+## When a marker is broken
+
+Lock skips a line that does not match the marker form, for example with a capital letter in the id or without `START` or `END`. Such a pair locks nothing and causes no error.
+
+A `START` without an `END`, a repeated id, or a region inside another one is recognized and broken. Lock then cannot tell what is locked:
+
+- It refuses every edit that an agent makes to that file with an edit tool, also one that would repair it. You repair the markers.
+- `lock list` stops at the first such file, and `lock doctor` prints a FAIL line with its name.
+- After a shell command, Lock puts back everything from the first marker to the last one and keeps the changes outside it. It goes on to the end of the file if the last marker is a `START`, and begins at the start of the file if the first one is an `END`. If the command removed the markers or the file, the whole file goes back.
+- A command that returns the file to the last commit, such as `git checkout`, is allowed.
+
+An agent's edit that would break the markers of a working region is refused.

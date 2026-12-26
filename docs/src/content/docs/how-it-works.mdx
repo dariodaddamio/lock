@@ -1,0 +1,142 @@
+---
+title: What happens when an agent changes locked text
+description: Lock refuses an edit before it is written, puts text back after a shell command, and refuses a commit that nobody approved.
+---
+
+import Flow from 'docs-theme/Flow.astro';
+
+## Five checks
+
+<Flow
+  label="The five moments at which Lock checks a change"
+  steps={[
+    {
+      title: 'Before an edit',
+      text: 'Applies the edit to a copy in memory.',
+      time: '1 to 9 ms',
+      exit: { title: 'Refused', text: 'Nothing is written.' },
+    },
+    {
+      title: 'Around a command',
+      text: 'Compares locked text before and after.',
+      time: '27 to 204 ms',
+      exit: { title: 'Put back', text: 'The agent is told why.' },
+    },
+    {
+      title: 'End of the turn',
+      text: 'Looks at background commands and calls that never reported back.',
+      exit: { title: 'Put back', text: 'Claude Code and Codex show you a message. Cursor cannot.' },
+    },
+    {
+      title: 'Before a commit',
+      text: 'Looks at each locked change in it.',
+      exit: { title: 'Refused', text: 'Until you approve the change.' },
+    },
+    {
+      title: 'In CI',
+      text: 'Looks at each commit since the base branch.',
+      exit: { title: 'Failed', text: 'The check names the change.' },
+    },
+  ]}
+  caption="The times are for a repository with 10 files. A command means any tool call that is not an edit and that can write, such as a shell command or an MCP tool."
+/>
+
+## Before an edit
+
+An edit tool sends the exact text that it wants to replace, so Lock can compare each locked region before and after without touching the file. An edit outside the locked lines goes through.
+
+```json title="1. The agent sends"
+{
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "src/pricing.ts",
+    "old_string": "Pay for what you ship.",
+    "new_string": "Ship faster."
+  }
+}
+```
+
+```json title="2. Lock answers"
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "permissionDecision": "deny",
+    "permissionDecisionReason": "Lock stopped this edit because it changes locked text. Nothing was written. ..."
+  }
+}
+```
+
+A tool that only reads passes as soon as Lock sees its exact name. If Lock cannot check an edit, it refuses it. An edit through a hard link to a file that is locked as a whole is checked after it runs, like a command.
+
+## Around a shell command
+
+A script can write anything, so Lock checks its result. Before the call it copies each file that holds a lock and differs from the current commit. After the call, also after a failed one, it puts back locked text that changed without approval.
+
+| The command | What Lock does |
+| --- | --- |
+| Changed locked lines and other lines | Puts back the locked lines and keeps the rest |
+| Changed only files without a lock | Nothing |
+| Removed or broke the markers | Puts the whole file back, so the command's other changes to it are lost |
+| Moved or deleted a locked file | Puts back the file and what you had staged for it |
+| Put a link in place of a locked file or folder | Removes the link and leaves alone what it leads to |
+| Committed locked text without approval and skipped the commit check | Resets the commit, keeps its other changes, and puts the locked text back |
+| Runs in the background | Checks it when the turn ends |
+
+Paths are compared the way the file system compares them, so other upper and lower case or a symbolic link does not lead around a lock. Files that are not valid UTF-8 are compared and restored byte for byte.
+
+## What else it guards
+
+An agent must not be able to switch Lock off, so an edit that would do one of these is refused, and a command that did it is undone.
+
+| Guarded | What an agent can still do |
+| --- | --- |
+| Approvals and whole-file locks in `.locks/` | Add a path to `files.json` |
+| `.codex/hooks.json`, `.cursor/hooks.json` and `.claude/settings.local.json` in the repository | Nothing. You edit them yourself. |
+| Hooks, plugins, `env` and the switches that turn hooks off in Claude Code's settings, in the repository and in your home folder | Change any other setting, such as the model |
+| The Lock hooks in `~/.codex/hooks.json` and `~/.cursor/hooks.json`, and their event, order, matcher and settings | Add another hook after them |
+| Hook lines and the trust in the hooks in Codex's `config.toml` | Change anything else in it |
+| `core.hooksPath` and `include` in a Git config, and the pre-commit hook | Change other Git settings |
+| Lock's own state in `.git/lock/` | Nothing |
+
+Lock cannot tell whether such a change came from the command or from you, in your own terminal, while the command ran. It puts the change back and keeps your version: `lock approve` shows it, and a yes writes it back.
+
+The commit check does not guess who made a change. It asks for an approval for every locked change.
+
+## What it costs
+
+Medians of 40 runs on GitHub's hosted machines, from the [benchmark of 17 December 2026](https://github.com/dariodaddamio/lock/actions/runs/50140426053). The three generated repositories hold 1, 30 and 300 locks.
+
+| Step | Files | Linux | macOS | Windows |
+| --- | ---: | ---: | ---: | ---: |
+| Before an edit | any | 1 ms | 5 to 8 ms | 8 to 9 ms |
+| Before a shell command | 10 | 27 ms | 100 ms | 204 ms |
+| | 1,000 | 78 ms | 233 ms | 509 ms |
+| | 10,000 | 522 ms | 1,160 ms | 3,369 ms |
+| After a shell command | 10 | 2 ms | 15 ms | 39 ms |
+| | 1,000 | 3 ms | 21 ms | 42 ms |
+| | 10,000 | 5 ms | 26 ms | 61 ms |
+| Before a commit | 10 | 9 ms | 104 ms | 206 ms |
+| | 1,000 | 12 ms | 97 ms | 229 ms |
+| | 10,000 | 39 ms | 155 ms | 438 ms |
+
+The check before a command is slower in a large repository because it asks Git which files hold locks and then reads each of them. To see where the time goes on your machine, set `LOCK_TRACE=1`. To run the benchmark, build `lock` from a clone and run `python3 tests/bench.py target/release/lock`.
+
+| Size | |
+| --- | --- |
+| Program | 1.5 to 2.2 MB, with three direct dependencies: `fs2`, `serde_json` and `sha2` |
+| One approval | About 450 bytes |
+| Copies while a command runs | One of each locked file that differs from the last commit, in `.git/lock/`, removed after the command, or at the end of the turn for a background command |
+
+## Time limits
+
+Only one check in a repository can hold the file `.git/lock/watch.lock` at a time, so that two agents do not repair the same text at once. The slow part of a check happens before it takes the file. The system releases the file when a hook ends or crashes.
+
+| Limit | Value | Then |
+| --- | --- | --- |
+| One check before a tool call | 50 seconds | The call is blocked. Claude Code would run it if the hook timed out by itself. |
+| Waiting for another agent's check | 40 seconds | The call is blocked. It is safe to run it again. |
+| The copies of a foreground command | 30 minutes | The call counts as ended |
+| The copies of a background command | 6 hours, or 30 minutes if Lock could not identify the agent's process | The call counts as ended |
+| Older copies checked before a new call | 4 | The end of the turn checks the rest |
+
+A call that another hook blocked, or that was interrupted, never reports back. Its copies stay until the turn ends or until they expire. `lock approve` first removes those of agents that are no longer working.
