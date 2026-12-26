@@ -1,0 +1,23 @@
+---
+import Search from 'virtual:starlight/components/Search';
+import Icon from './Icon.astro';
+---
+
+<Search />
+<button type="button" class="icon-button theme" aria-label="Switch between light and dark"><Icon name="moon" /><Icon name="sun" /></button>
+
+<script>
+  const root = document.documentElement;
+  const button = document.querySelector<HTMLButtonElement>('.theme');
+  const label = () =>
+    button?.setAttribute('aria-label', root.dataset.theme === 'dark' ? 'Use the light theme' : 'Use the dark theme');
+  button?.addEventListener('click', () => {
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = next;
+    try {
+      localStorage.setItem('starlight-theme', next);
+    } catch {}
+    label();
+  });
+  label();
+</script>

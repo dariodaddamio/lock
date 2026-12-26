@@ -1,0 +1,33 @@
+---
+import type { StarlightRouteData } from '@astrojs/starlight/route-data';
+
+type Entry = StarlightRouteData['sidebar'][number];
+const { sidebar } = Astro.locals.starlightRoute;
+const groups: { label?: string; links: Extract<Entry, { type: 'link' }>[] }[] = [];
+for (const entry of sidebar) {
+  if (entry.type === 'group') {
+    groups.push({ label: entry.label, links: entry.entries.filter((item) => item.type === 'link') });
+  } else if (groups.at(-1) && !groups.at(-1)?.label) {
+    groups.at(-1)?.links.push(entry);
+  } else {
+    groups.push({ links: [entry] });
+  }
+}
+---
+
+{
+  groups.map(({ label, links }, index) => (
+    <div class="pages__group">
+      {label && <p id={`pages-${index}`}>{label}</p>}
+      <ul aria-labelledby={label ? `pages-${index}` : undefined}>
+        {links.map((link) => (
+          <li>
+            <a href={link.href} aria-current={link.isCurrent ? 'page' : undefined}>
+              {link.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ))
+}

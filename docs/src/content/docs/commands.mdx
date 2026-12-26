@@ -1,0 +1,72 @@
+---
+title: Commands, exit codes and variables
+description: Most people need three commands. Run lock install once in each clone, lock approve to allow a change, and lock doctor when something looks wrong.
+---
+
+Run each command inside the repository.
+
+## Set up a clone
+
+| Command | What it does |
+| --- | --- |
+| `lock install [--git] [--claude] [--codex] [--cursor]` | Adds the hooks to this clone, and updates hooks from an older version. `--git` is the commit check. Without options it adds all four. Outside a Git repository it does nothing and exits with 0. |
+| `lock doctor` | Checks that Lock guards this clone, and changes nothing. It prints PASS, WARN or FAIL for each check, a fix under each WARN and FAIL, and a count at the end. |
+| `lock uninstall` | Removes the hooks. The markers and `.locks/` stay. It runs only for a person at a terminal. |
+
+`lock doctor` also accepts hooks in your home folder and then names that file. If an agent has no hooks, the result is a FAIL when its folder or command exists on your machine, and a WARN otherwise. If no agent has them, it is always a FAIL. "Not verified" means a hook in a form that Lock does not know. A PASS means that the hook is registered. Lock cannot see whether the agent trusts it.
+
+## Work with locks
+
+| Command | What it does |
+| --- | --- |
+| `lock list` | Prints each lock in the working files as `path :: id`. |
+| `lock approve [<id> or <path>...]` | Shows each blocked, staged or uncommitted change to locked text and records the ones that you accept. It runs only for a person [at a terminal](/using/#in-your-terminal). |
+| `lock approve --base <ref>` | Shows the changes that were committed since your branch split off from that ref. |
+| `lock approve --reason <text>` | Stores the text in each approval of that run. |
+
+## Check for changes without approval
+
+| Command | What it compares | Who runs it |
+| --- | --- | --- |
+| `lock check` | The working files with `HEAD` | You |
+| `lock check --staged` | The staged changes with `HEAD` | The pre-commit hook |
+| `lock check --base <ref>` | `HEAD` with the commit where it branched from `<ref>`, and each commit since then with the one before it | CI |
+
+Each form names every locked change without an approval. It also warns about `LOCKED:` in a file type that cannot hold markers, even when the check passes.
+
+## Update and remove
+
+| Command | What it does |
+| --- | --- |
+| `lock update` | Runs the official installer if there is a newer release, in the folder of the `lock` that you run. If cargo installed Lock, it tells you to run `cargo install lock-hook --force`. |
+| `lock update --check` | Compares this version with the releases on GitHub and installs nothing. |
+
+`lock update` exists since version 0.3.6. For an older version, run the [installer](/get-started/#1-install-the-command) again. crates.io can be behind the releases, and then only the installer gets you the newest one. After an update, run `lock install` in each repository, and review the hooks again in Codex if it asks.
+
+To remove Lock, run `lock uninstall`, commit the removed hook files and delete the program. The markers and `.locks/` stay, so `lock install` brings the protection back.
+
+## Other commands
+
+| Command | What it does |
+| --- | --- |
+| `lock hook claude`, `codex` or `cursor` | Reads one tool call as JSON and prints the answer for that agent. The hooks run it. |
+| `lock --version`, `lock help` | Prints the version, or a summary of the commands. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command did its work, or `lock check` found nothing. |
+| 1 | `lock check` found a change without an approval, `lock doctor` printed a FAIL, or the command could not run. |
+| 2 | `lock update --check` found a newer release. From `lock hook`: the call could not be checked and is blocked. |
+
+## Environment variables
+
+| Variable | What it changes | Default |
+| --- | --- | --- |
+| `LOCK_INSTALL_DIR` | Where the installer puts `lock` | `~/.local/bin`, or `%LOCALAPPDATA%\Programs\lock` with PowerShell |
+| `LOCK_VERSION` | Which release the installer downloads, such as `v0.4.0` | The latest |
+| `LOCK_TRACE` | Each hook prints the time of each step to stderr | Not set |
+| `NO_COLOR` | `lock approve` prints no colors, if the value is not empty | Not set |
+| `CLAUDE_CONFIG_DIR` | Where Lock looks for your Claude Code configuration | `~/.claude` |
+| `CODEX_HOME` | Where Lock looks for your Codex configuration | `~/.codex` |
