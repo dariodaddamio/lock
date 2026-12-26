@@ -18,5 +18,5 @@ in the same generated repository, on GitHub-hosted runners, on December 26, 2026
 | | 1,000 | 30 | 9 ms (10) | 17 ms (18) | 151 ms (154) | 73 ms (77) | 76 ms (80) |
 | | 10,000 | 300 | 59 ms (61) | 66 ms (69) | 1,362 ms (1,386) | 330 ms (337) | 342 ms (348) |
 
-The first versions are faster on Linux and macOS because they checked less. In this test every
-version put back locked text that a plain command changed.
+In a separate step, every version put back locked text that a plain command had changed, on every
+system and at every size. The test doesn't show what else a version protects against.
