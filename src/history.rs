@@ -14,7 +14,7 @@ use crate::paths::eq;
 use crate::regions::{self, Region, hash, supports_markers, text_left};
 use crate::repo::{
     APPROVALS, Approval, Entry, FETCH_ALL, FILE_LOCKS, View, Violation, WHOLE_FILE, chain, cut_off,
-    feed, git, git_text, is_record, objects, odd_name, parse_approval, parse_file_locks, state_in,
+    feed, git_text, is_record, objects, odd_name, parse_approval, parse_file_locks, state_in,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -486,7 +486,10 @@ impl<'a> Branch<'a> {
         if id == WHOLE_FILE {
             let bytes = match self.contents.get(blob) {
                 Some(bytes) => bytes.clone(),
-                None => git(self.root, &["cat-file", "blob", blob])?,
+                None => objects(self.root, &[(blob, path)])?
+                    .pop()
+                    .map(|(_, bytes)| bytes)
+                    .ok_or_else(|| format!("git did not return the content of {path}"))?,
             };
             return Ok(Some(regions::decode(&bytes).0));
         }
