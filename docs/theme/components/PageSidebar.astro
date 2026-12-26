@@ -2,23 +2,38 @@
 import Contents from './Contents.astro';
 ---
 
-<nav class="contents__inner" aria-label="On this page"><p aria-hidden="true">On this page</p><Contents /></nav>
+<nav class="contents__inner" aria-label="On this page">
+  <p aria-hidden="true">On this page</p>
+  <div class="contents__track"><span class="contents__marker" aria-hidden="true"></span><Contents /></div>
+</nav>
 
 <script>
+  // Works like the Section Navigator of Opifex: every section in view is active, and the first of them is current.
   const links = [...document.querySelectorAll<HTMLAnchorElement>('.contents .contents-list a')];
+  const marker = document.querySelector<HTMLElement>('.contents__marker');
   const heads = links.map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1))));
+  const text = document.querySelector('.sl-markdown-content');
+  // The last section cannot reach the top, so a pressed one stays current until the reader moves on.
+  let pressed: HTMLAnchorElement | undefined;
   let waiting = false;
   const mark = () => {
     waiting = false;
-    const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
-    let current = -1;
-    heads.forEach((head, index) => {
-      if (head && (end ? head.getBoundingClientRect().top < innerHeight : head.getBoundingClientRect().top < 120)) current = index;
-    });
-    links.forEach((link, index) => {
-      if (index === Math.max(current, 0)) link.setAttribute('aria-current', 'true');
+    const tops = heads.map((head) => head?.getBoundingClientRect().top ?? Infinity);
+    const bottom = text?.getBoundingClientRect().bottom ?? innerHeight;
+    const active = links.filter((_, index) => tops[index] < innerHeight && (tops[index + 1] ?? bottom) > 100);
+    const current = pressed && active.includes(pressed) ? pressed : active[0];
+    for (const link of links) {
+      link.toggleAttribute('data-active', active.includes(link));
+      if (link === current) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
-    });
+    }
+    if (!marker) return;
+    marker.style.opacity = active.length ? '1' : '0';
+    if (!active.length) return;
+    const start = marker.parentElement!.getBoundingClientRect().top;
+    const top = active[0].getBoundingClientRect().top - start;
+    const height = active.at(-1)!.getBoundingClientRect().bottom - start - top;
+    marker.style.transform = `translateY(${top}px) scaleY(${height})`;
   };
   if (links.length) {
     const later = () => {
@@ -27,6 +42,14 @@ import Contents from './Contents.astro';
     };
     addEventListener('scroll', later, { passive: true });
     addEventListener('resize', later);
+    for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown'])
+      addEventListener(type, () => (pressed = undefined), { passive: true });
+    for (const link of links)
+      link.addEventListener('click', () => {
+        pressed = link;
+        later();
+      });
+    if (text) new ResizeObserver(later).observe(text);
     mark();
   }
 </script>
