@@ -10,7 +10,6 @@
 - This works with Git from Homebrew and with Apple's Git from Xcode or the Command Line Tools.
 - Lock refuses a command if Git needs more than 3 GB of memory to read the repository, or if the
   files with locks take more than 512 MB together.
-- Lock recognizes the agent that started it more reliably, and no longer runs `ps` for that.
 - Fixed a security gap on macOS and Linux where a command could keep the check after it from
   finishing, so that a change to locked text stayed.
 - Fixed a security gap on Windows where Lock allowed commands in a repository that Git itself
