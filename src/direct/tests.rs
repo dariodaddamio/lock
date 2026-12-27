@@ -827,7 +827,7 @@ fn an_index_that_git_reads_in_another_way_is_left_to_git() {
     };
     assert_eq!(read(index_with("a.ts", [0, 4], None, b"")), Some(1));
     assert_eq!(
-        read(index_with("a.ts", [0, 4], None, b"TREE\0\0\0\x01x")),
+        read(index_with("a.ts", [0, 4], None, b"TREE\0\0\0\x06\0-1 0\n")),
         Some(1)
     );
     assert_eq!(
@@ -844,6 +844,10 @@ fn an_index_that_git_reads_in_another_way_is_left_to_git() {
         (
             "a low bit",
             index_with("a.ts", [0x40, 4], Some([0, 1]), b""),
+        ),
+        (
+            "folders in an unknown form",
+            index_with("a.ts", [0, 4], None, b"TREE\0\0\0\x01x"),
         ),
         (
             "where the entries end",
@@ -1456,4 +1460,57 @@ fn damaged_packed_refs_are_left_to_git() {
         let head = head::head(&repo.0).expect("HEAD");
         assert!(look(&repo.0, head.as_deref()).is_none(), "{damaged}");
     }
+}
+
+#[test]
+fn an_index_with_a_damaged_part_is_left_to_git() {
+    let repo = Repo::new();
+    for name in ["a.ts", "src/b.ts", "src/deep/c.ts", "z/d.ts"] {
+        repo.write(name, "x\n");
+    }
+    repo.commit();
+    let file = repo.0.join(".git/index");
+    let whole = fs::read(&file).expect("the index");
+    let read = |bytes: &[u8]| {
+        fs::write(&file, bytes).expect("write");
+        super::index::read(&file).map(|entries| entries.len())
+    };
+    assert_eq!(read(&whole), Some(4));
+    let at = memchr::memmem::find(&whole, b"TREE").expect("the part about folders");
+    let change = |from: &[u8], to: &[u8]| {
+        let place = at + memchr::memmem::find(&whole[at..], from).expect("this in it");
+        let mut other = whole.clone();
+        other[place..place + to.len()].copy_from_slice(to);
+        other
+    };
+    assert_eq!(read(&change(b"z\0", b"z\n")), None, "a name without an end");
+    assert_eq!(
+        read(&change(b"4 2\n", b"4 3\n")),
+        None,
+        "more folders than there are"
+    );
+    assert_eq!(read(&change(b"4 2\n", b"4 1\n")), None, "fewer folders");
+    assert_eq!(
+        read(&change(b"4 2\n", b"x 2\n")),
+        None,
+        "a count that is no number"
+    );
+    let two_of_a_name = change(b"src\0", b"z\0\0\0");
+    assert_eq!(read(&two_of_a_name), None);
+    let monitor = |bits: u32, size: u32| {
+        let mut part = [2u32.to_be_bytes().as_slice(), b"token\0"].concat();
+        for number in [size, bits, 0, 0] {
+            part.extend(number.to_be_bytes());
+        }
+        let end = whole.len() - 20;
+        let mut other = whole[..end].to_vec();
+        other.extend(b"FSMN");
+        other.extend((part.len() as u32).to_be_bytes());
+        other.extend(part);
+        other.extend([0; 20]);
+        other
+    };
+    assert_eq!(read(&monitor(4, 12)), Some(4));
+    assert_eq!(read(&monitor(5, 12)), None, "more files than the index has");
+    assert_eq!(read(&monitor(4, 13)), None, "another size");
 }

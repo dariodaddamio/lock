@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
+from pathlib import Path
 
 from arena import LOCKED, WINDOWS, Repo, compare, hook, warm, watched
 
@@ -287,7 +288,10 @@ def bytes_only(seed, old, new):
             del data[dice.randrange(len(data) + 1):]
         os.chmod(at, 0o600)
         at.write_bytes(data)
-        lines, direct, first, _ = compare(repo, old, new, change_locked)
+        locked = {name: repo.path(name).read_bytes() for name in CHANGED if b"LOCKED:" in repo.path(name).read_bytes()}
+        lines, direct, first, second = compare(repo, old, new, change_locked)
+        lines += [f"{NOT_BACK} {name}" for name, text in locked.items()
+                  if second["state"].get(str(Path("r") / name)) != text]
         lines = [f"changed {at.relative_to(repo.root)}"] + lines if lines else lines
         return seed, lines, direct, first["before"]["answer"] != "", first["after"] is not None
     except Exception as error:
@@ -296,17 +300,26 @@ def bytes_only(seed, old, new):
         repo.close()
 
 
+CHANGED = ("a.ts", "src/deep/b.ts")
+NOT_BACK = "locked text is not back:"
+
+
 def change_locked(repo):
-    for name in ("a.ts", "src/deep/b.ts"):
+    for name in CHANGED:
         put(repo, name, "gone\n")
 
 
 def is_known(lines, refused, direct):
     """0.4.0 refuses because git cannot read a file of HEAD, or complains about the commit
     graph, which only makes it faster. Lock knows from the hash of the file on disk that it
-    has no marker, still watches every file that has one, and can put each one back."""
+    has no marker, still watches every file that has one, and can put each one back.
+    With a damaged index, git itself lists what happens to be in its memory."""
+    if any(line.startswith(NOT_BACK) for line in lines):
+        return False
+    if not direct and all(line.startswith(("changed", "afterwards '<index>'")) for line in lines):
+        return "index" in lines[0]
     return refused and direct and any(word in line for line in lines for word in (
-        "loose object", "unable to read", "commit-graph", "invalid object type", "packfile"))
+        "loose object", "unable to read", "commit-graph", "invalid object type", "packfile", "packed object"))
 
 
 def in_time(work, end, *given):

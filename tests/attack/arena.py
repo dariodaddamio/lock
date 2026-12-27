@@ -67,7 +67,7 @@ class Repo:
         self.git("init", "-q", "-b", "main")
         with open(self.root / ".git/config", "a") as config:
             config.write("[user]\n\tname = t\n\temail = t@example.com\n[core]\n\tautocrlf = false\n"
-                         "[gc]\n\tauto = 0\n")
+                         "[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n")
 
     def path(self, name):
         return self.root / name
