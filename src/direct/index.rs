@@ -2,6 +2,7 @@
 
 use super::objects::Id;
 use super::{LONGEST_COMMITTED, MOST_BYTES};
+use std::collections::HashSet;
 use std::path::Path;
 
 pub struct Staged {
@@ -122,7 +123,57 @@ fn parse(bytes: &[u8]) -> Option<Vec<Staged>> {
         if !name[0].is_ascii_uppercase() || matches!(name, b"EOIE" | b"IEOT") {
             return None;
         }
-        at = at.checked_add(8)?.checked_add(number(bytes, at + 4)?)?;
+        let start = at.checked_add(8)?;
+        at = start.checked_add(number(bytes, at + 4)?)?;
+        let content = bytes.get(start..at)?;
+        let is_whole = match name {
+            b"TREE" => content.starts_with(&[0]) && after_folder(content, 0)?.is_empty(),
+            b"FSMN" => is_file_monitor(content, count)?,
+            _ => true,
+        };
+        if !is_whole {
+            return None;
+        }
     }
     (at == bytes.len()).then_some(entries)
+}
+
+fn after_folder(content: &[u8], level: usize) -> Option<&[u8]> {
+    const MOST_LEVELS: usize = 200;
+    let name_end = memchr::memchr(0, content)?;
+    let numbers = &content[name_end + 1..];
+    let line_end = memchr::memchr(b'\n', numbers)?;
+    let line = std::str::from_utf8(&numbers[..line_end]).ok()?;
+    let (files, folders) = line.split_once(' ')?;
+    let is_number = |text: &str| text.bytes().all(|digit| digit.is_ascii_digit());
+    let is_known = files == "-1" || is_number(files);
+    if !is_known || !is_number(folders) || level > MOST_LEVELS {
+        return None;
+    }
+    files.parse::<i32>().ok()?;
+    let hash = if files == "-1" { 0 } else { 20 };
+    let mut rest = numbers.get(line_end + 1 + hash..)?;
+    let mut names = HashSet::new();
+    for _ in 0..folders.parse::<u32>().ok()? {
+        let name = &rest[..memchr::memchr(0, rest)?];
+        if name.is_empty() || !names.insert(name) {
+            return None;
+        }
+        rest = after_folder(rest, level + 1)?;
+    }
+    Some(rest)
+}
+
+fn is_file_monitor(content: &[u8], files: usize) -> Option<bool> {
+    let map = match number(content, 0)? {
+        1 => content.get(12..)?,
+        2 => {
+            let token = content.get(4..)?;
+            &token[memchr::memchr(0, token)? + 1..]
+        }
+        _ => return None,
+    };
+    let (size, bits, words) = (number(map, 0)?, number(map, 4)?, number(map, 8)?);
+    let whole = words.checked_mul(8)?.checked_add(12)?;
+    Some(size == whole && map.len() == 4 + size && bits <= files)
 }

@@ -7,6 +7,8 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 
+const LARGEST: u64 = 1 << 20;
+
 #[derive(Debug, PartialEq)]
 enum Part {
     Byte(u8),
@@ -78,11 +80,11 @@ impl Patterns {
         };
         // git does not follow a link here, and says something about other odd cases.
         match fs::symlink_metadata(file) {
-            Ok(found) if found.is_file() && found.len() < 1 << 20 => {}
+            Ok(found) if found.is_file() && found.len() < LARGEST => {}
             Err(error) if error.kind() == ErrorKind::NotFound => return Some(none),
             _ => return None,
         }
-        Patterns::parse(&fs::read(file).ok()?, base)
+        Patterns::parse(&super::read(file, LARGEST).ok()?, base)
     }
 
     fn parse(bytes: &[u8], base: usize) -> Option<Patterns> {

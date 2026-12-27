@@ -11,10 +11,17 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
+MACOS = sys.platform == "darwin"
+if WINDOWS:
+    import ctypes
+    SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX = 0x1, 0x2, 0x8000
+    ctypes.windll.kernel32.SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX)
+LISTS_IN_3_GB = [] if WINDOWS else ["bash", "-c", 'ulimit -v 3000000 2>/dev/null; exec "$@"', "-"]
 LOCKED = "// LOCKED: a START\nx\n// LOCKED: a END\n"
 
 
@@ -31,8 +38,11 @@ def environment(work):
 
 def remove(root):
     """git makes its object files read-only, and Windows does not delete such a file."""
+    os.chmod(root, 0o700)
     for folder, folders, files in os.walk(root):
-        os.chmod(folder, 0o700)
+        for name in folders:
+            if not os.path.islink(os.path.join(folder, name)):
+                os.chmod(os.path.join(folder, name), 0o700)
         for name in files if WINDOWS else []:
             try:
                 os.chmod(os.path.join(folder, name), 0o600)
@@ -48,6 +58,7 @@ class Repo:
             (self.work / name).mkdir()
         self.env = environment(self.work)
         self.extra = {}
+        self.shut = []
         self.cwd = None
         # Everything that a build may change is under `all`, so it can be put back.
         self.all = self.work / "all"
@@ -56,13 +67,13 @@ class Repo:
         self.git("init", "-q", "-b", "main")
         with open(self.root / ".git/config", "a") as config:
             config.write("[user]\n\tname = t\n\temail = t@example.com\n[core]\n\tautocrlf = false\n"
-                         "[gc]\n\tauto = 0\n")
+                         "[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n")
 
     def path(self, name):
         return self.root / name
 
-    def git(self, *args, cwd=None, given=None, ok=True):
-        done = subprocess.run(["git", *args], cwd=cwd or self.root, env=self.env, input=given,
+    def git(self, *args, cwd=None, given=None, ok=True, prefix=()):
+        done = subprocess.run([*prefix, "git", *args], cwd=cwd or self.root, env=self.env, input=given,
                               capture_output=True)
         if ok and done.returncode:
             raise RuntimeError(f"git {args}: {done.stderr.decode(errors='replace')}")
@@ -130,7 +141,7 @@ def state(repo):
         for name in files:
             path = place / name
             if path.name in ("index", "COMMIT_EDITMSG", "FETCH_HEAD") or "logs" in path.parts or \
-                    path.name.startswith("sharedindex."):
+                    path.name.startswith(("sharedindex.", "fsmonitor--daemon")):
                 continue
             shown = os.fsencode(path.relative_to(repo.all)).decode(errors="replace")
             try:
@@ -139,7 +150,7 @@ def state(repo):
             except OSError as error:
                 found[shown] = type(error).__name__
     # With a damaged index, git prints what happens to be in its memory.
-    listed = repo.git("ls-files", "-s", ok=False).splitlines()
+    listed = repo.git("ls-files", "-s", ok=False, prefix=LISTS_IN_3_GB).splitlines()
     found["<index>"] = [line for line in listed if line[:7] in ("100644 ", "100755 ", "120000 ", "160000 ")]
     found["<head>"] = repo.git("rev-parse", "HEAD", ok=False)
     return found
@@ -155,8 +166,8 @@ def warm(repo, build):
 def quiet(text):
     """The message without what differs from run to run, such as which of git's threads
     is the first to tell of a broken object."""
-    text = re.sub(r"git could not (?:(?!loose object|unable to read|commit-graph|invalid object type|packfile).)*", "git could not ", text)
-    text = re.sub(r"(loose object|unable to read|commit-graph|invalid object type|packfile).*", r"\1", text, flags=re.S)
+    text = re.sub(r"git could not (?:(?!loose object|unable to read|commit-graph|invalid object type|packfile|packed object).)*", "git could not ", text)
+    text = re.sub(r"(loose object|unable to read|commit-graph|invalid object type|packfile|packed object).*", r"\1", text, flags=re.S)
     return re.sub(r"[0-9a-f]{12,}|\d+ ms|lock-runs\S+", "#", text)
 
 
@@ -174,6 +185,8 @@ def copy(one, other):
     """A copy with the same times. A file that is mostly a hole stays one."""
     if WINDOWS:
         shutil.copytree(one, other, symlinks=True)
+    elif MACOS:
+        subprocess.run(["cp", "-ac", one, other], check=True, capture_output=True)
     else:
         subprocess.run(["cp", "-a", "--sparse=always", one, other], check=True, capture_output=True)
 
@@ -195,6 +208,8 @@ def compare(repo, old, new, act, prefix=()):
     for build in (old, new):
         remove(repo.all)
         copy(kept, repo.all)
+        for name in repo.shut:
+            os.chmod(repo.path(name), 0)
         remove(repo.work / "temp")
         (repo.work / "temp").mkdir()
         results.append(run(repo, build, act, prefix))
@@ -220,8 +235,8 @@ def compare(repo, old, new, act, prefix=()):
         x, y = a.get(key), b.get(key)
         if key in ("files", "hashes") and x is not None and y is not None:
             for name in sorted(set(x) | set(y)):
-                if name not in y and not can_hold_locks(name):
-                    continue  # Watched in the old build for a marker that locks nothing.
+                if (name not in y or name not in x) and not can_hold_locks(name):
+                    continue  # Watched in one build for a marker that locks nothing.
                 differ(f"watched {key} {ascii(name)}", x.get(name, "-"), y.get(name, "-"))
         else:
             differ(f"watched {key}", x, y)

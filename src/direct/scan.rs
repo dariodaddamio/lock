@@ -16,13 +16,14 @@ use super::index;
 use super::objects::{Id, Store, blob_id, from_hex, tree_id};
 use super::{LONGEST_COMMITTED, MOST_BYTES, at_once, fill, read, read_rest};
 use crate::hook::common_dir;
-use crate::paths::plain;
+use crate::paths::{open, plain, read_text};
 use crate::regions::supports_markers;
-use crate::repo::git_dir;
+use crate::repo::{MOST_CONTENT, git_dir};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 /// What lock looks for.
@@ -30,14 +31,14 @@ const MARKER: &[u8] = b"LOCKED:";
 /// Larger files are left to git, so that some of them at once cannot use up the memory.
 const LARGEST: u64 = 1 << 26;
 /// git for Windows does not open longer paths unless it is told to.
-const LONGEST: usize = 240;
+const LONGEST: usize = if cfg!(windows) { 240 } else { 1_000 };
 /// How many threads read. More only wait for the disk and for the virus scanner.
 const READERS: usize = 8;
 /// How much of a file is read at first. Few files are larger.
 const AT_ONCE: usize = 1 << 16;
 /// A few small folder objects can name each other so often that a commit seems to hold
 /// billions of files. More files than this are left to git.
-const MOST_FILES: usize = 2_000_000;
+const MOST_FILES: usize = 1_000_000;
 /// Each level takes some of the stack, and Windows gives a program little of it.
 const MOST_LEVELS: usize = 200;
 
@@ -86,7 +87,7 @@ pub fn scan(root: &Path, settings: Option<&Settings>, head: Option<&str>) -> Opt
     let settings = match settings {
         Some(settings) => settings,
         None => {
-            listed = Settings::from_git(root).ok()?;
+            listed = Settings::from_git(root)?;
             &listed
         }
     };
@@ -173,10 +174,11 @@ fn search(root: &Path, settings: &Settings, head: Option<&str>) -> Option<Scan> 
     let walk = Walk {
         root,
         store: &store,
-        longest: match settings.is_true("core.longpaths")? {
+        longest: match cfg!(windows) && settings.is_true("core.longpaths")? {
             true => LONGEST_COMMITTED,
             false => LONGEST,
         },
+        content: AtomicU64::new(0),
         fold: settings.is_true("core.ignorecase")?,
         committed: OnceLock::new(),
         state: Mutex::new(State {
@@ -285,18 +287,18 @@ fn has_whole_refs(common: &Path) -> bool {
 /// Whether git takes `dot_git` for a repository, and reads the same folders for it as lock.
 fn is_whole(dot_git: &Path, git: &Path, common: &Path) -> bool {
     // git wants this space, and `git_dir` does not.
-    let named =
-        !dot_git.is_file() || fs::read(dot_git).is_ok_and(|text| text.starts_with(b"gitdir: "));
+    let named = !dot_git.is_file()
+        || read(dot_git, LARGEST).is_ok_and(|text| text.starts_with(b"gitdir: "));
     // Only another worktree has this file. Elsewhere it makes git take its objects and its
     // hooks from another folder.
-    let shared = match fs::read_to_string(git.join("commondir")) {
+    let shared = match read_text(git.join("commondir")) {
         Ok(text) => dot_git.is_file() && !text.trim().is_empty(),
         Err(error) => error.kind() == ErrorKind::NotFound,
     };
     // git does not follow a link here.
     let head = fs::symlink_metadata(git.join("HEAD"))
         .and_then(|found| match found.is_file() {
-            true => fs::read_to_string(git.join("HEAD")),
+            true => read_text(git.join("HEAD")),
             false => Err(ErrorKind::InvalidData.into()),
         })
         .unwrap_or_default();
@@ -524,6 +526,7 @@ struct Walk<'a> {
     root: &'a Path,
     store: &'a Store,
     longest: usize,
+    content: AtomicU64,
     /// Whether git takes `A` and `a` for the same name here.
     fold: bool,
     /// Read while the threads already look through the folders. `None` in it when lock cannot
@@ -626,7 +629,11 @@ impl Walk<'_> {
         let entries = entries.collect::<Result<Vec<_>, _>>().ok()?;
         let mut names = Vec::with_capacity(entries.len());
         for entry in &entries {
-            names.push(entry.file_name().into_string().ok()?);
+            let name = entry.file_name().into_string().ok()?;
+            if cfg!(target_os = "macos") && !has_one_unicode_form(&name) {
+                return None;
+            }
+            names.push(name);
         }
         // git does not look into another repository below the root.
         if !path.is_empty()
@@ -678,6 +685,8 @@ impl Walk<'_> {
                     };
                     files.push((inside, size));
                 }
+            } else if cfg!(not(windows)) && kind.is_symlink() {
+                continue;
             } else if !(ignored(true) && (ignored(false) || is_folder_link(kind))) {
                 // git follows some kinds of links to a folder and not others. When a pattern
                 // for folders matches, that is all the same: git then either ignores the
@@ -707,7 +716,7 @@ impl Walk<'_> {
         text: &mut Vec<u8>,
         found: &mut Found,
     ) -> Option<()> {
-        let opened = File::open(self.root.join(&path)).and_then(|file| {
+        let opened = open(&self.root.join(&path)).and_then(|file| {
             let count = fill(&file, buffer, 0)?;
             Ok((file, count))
         });
@@ -739,6 +748,10 @@ impl Walk<'_> {
             let committed = self.committed.wait().as_ref()?;
             for id in committed.on_the_way(path.as_bytes()).unwrap_or_default() {
                 self.store.keeps_once(&id);
+            }
+            let size = content.len() as u64;
+            if self.content.fetch_add(size, Ordering::Relaxed) + size > MOST_CONTENT {
+                return None;
             }
             found.files.push((path, content.to_vec()));
             return Some(());
@@ -836,8 +849,24 @@ fn is_repository(folder: &Path) -> Option<bool> {
     is_whole(&git, &dir, &common_dir(&dir)).then_some(true)
 }
 
+fn has_one_unicode_form(name: &str) -> bool {
+    name.chars().all(|letter| {
+        matches!(letter,
+            '\0'..='\u{7f}'
+            | '\u{a0}'..='\u{2ff}'
+            | '\u{400}'..='\u{482}'
+            | '\u{3041}'..='\u{3096}'
+            | '\u{30a1}'..='\u{30fa}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{ac00}'..='\u{d7a3}')
+    })
+}
+
 /// Whether every program on Windows can open a file with this name.
 fn is_ordinary(name: &str) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
     const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "conin$", "conout$"];
     let stem = name.split('.').next().unwrap_or_default().trim_end();
     let stem = stem.to_ascii_lowercase();

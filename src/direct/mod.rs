@@ -1,6 +1,6 @@
 //! Reads what lock needs from a git repository without starting git. Starting a process
-//! takes 50 to 500 ms on a busy Windows computer, and the check before a command used to
-//! start seven of them, one after another.
+//! takes 50 to 500 ms on a busy Windows computer and a few on others, and the check before a
+//! command used to start seven of them, one after another.
 //!
 //! The answers must be the ones that git gives, so three rules hold here:
 //!
@@ -12,11 +12,11 @@
 //!   caller asks git, as lock did before. This covers settings, ignore patterns, index
 //!   formats, links, file names, and files that cannot be read.
 
-#[cfg(all(feature = "direct-everywhere", not(debug_assertions)))]
-compile_error!("direct-everywhere is a switch for tests and must not be in a release");
+#[cfg(all(feature = "through-git", not(debug_assertions)))]
+compile_error!("through-git is a switch for tests and must not be in a release");
 
-/// Whether lock reads git's files itself. Elsewhere starting git is fast.
-pub const ON: bool = cfg!(any(windows, feature = "direct-everywhere"));
+/// Whether lock reads git's files itself. Only tests turn it off, to compare both ways.
+pub const ON: bool = cfg!(not(feature = "through-git"));
 
 mod config;
 mod ignore;
@@ -25,11 +25,14 @@ mod objects;
 mod scan;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+mod unix_tests;
 #[cfg(windows)]
 mod windows;
 #[cfg(all(test, windows))]
 mod windows_tests;
 
+use crate::paths::open;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -39,7 +42,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// yes. So lock leaves longer paths to git, and paths that take more bytes together: a small
 /// index or commit can stand for any number of them.
 const LONGEST_COMMITTED: usize = 4_096;
-const MOST_BYTES: usize = 1 << 28;
+const MOST_BYTES: usize = 1 << 27;
 
 /// Reads from a place in a file. Several threads can read from one file like this.
 fn read_at(file: &File, into: &mut [u8], at: u64) -> std::io::Result<usize> {
@@ -89,7 +92,7 @@ fn read_rest(file: &File, start: &[u8], most: u64) -> std::io::Result<Vec<u8>> {
 /// Reads a file of up to `most` bytes. Opens the file once and asks for nothing that it does
 /// not need: on Windows, each such step takes longer than reading most files.
 fn read(path: &Path, most: u64) -> std::io::Result<Vec<u8>> {
-    let file = File::open(path)?;
+    let file = open(path)?;
     let mut start = vec![0; 1 << 14];
     let count = fill(&file, &mut start, 0)?;
     if count == start.len() || count as u64 > most {
@@ -101,10 +104,11 @@ fn read(path: &Path, most: u64) -> std::io::Result<Vec<u8>> {
 
 /// Does the same for every item, in some threads at once, and keeps the order. On Windows a
 /// virus scanner looks at each file that is opened, and it can look at several at a time.
+/// Elsewhere, starting the threads takes longer than reading a few small files.
 pub fn at_once<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     const THREADS: usize = 8;
-    // Elsewhere, starting the threads takes longer than reading a few small files.
-    if !ON || items.len() < THREADS {
+    const WORTH_THREADS: usize = if cfg!(windows) { THREADS } else { 64 };
+    if items.len() < WORTH_THREADS {
         return items.iter().map(work).collect();
     }
     let next = AtomicUsize::new(0);

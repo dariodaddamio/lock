@@ -49,6 +49,9 @@ fn sees_both(repo: &Repo, root: &Path, how: &str) {
 
 #[test]
 fn attributes_and_compression_hide_nothing() {
+    if !super::ON {
+        return;
+    }
     let repo = start();
     repo.write("src/new.ts", LOCKED);
     let folder = windows_path(&repo.0.join("src"));
@@ -98,6 +101,9 @@ fn a_junction_in_the_place_of_a_folder_hides_nothing() {
 
 #[test]
 fn short_names_and_other_ways_to_write_the_root() {
+    if !super::ON {
+        return;
+    }
     let repo = start();
     let long = windows_path(&repo.0);
     let ask = format!("for %I in (\"{long}\") do @echo %~sI");
@@ -131,6 +137,9 @@ fn short_names_and_other_ways_to_write_the_root() {
 
 #[test]
 fn names_that_differ_only_in_case() {
+    if !super::ON {
+        return;
+    }
     let repo = start();
     fs::rename(repo.0.join("src"), repo.0.join("other")).expect("move");
     fs::rename(repo.0.join("other"), repo.0.join("SRC")).expect("move");
@@ -163,6 +172,9 @@ fn names_that_differ_only_in_case() {
 
 #[test]
 fn a_stream_is_no_file_and_does_not_replace_one() {
+    if !super::ON {
+        return;
+    }
     let repo = start();
     fs::write(repo.0.join("plain.ts"), "x\n").expect("write");
     fs::write(repo.0.join("plain.ts:hidden"), LOCKED).expect("a stream");
@@ -174,6 +186,9 @@ fn a_stream_is_no_file_and_does_not_replace_one() {
 
 #[test]
 fn a_file_that_another_program_holds_open_is_left_to_git() {
+    if !super::ON {
+        return;
+    }
     let repo = start();
     repo.write("new.ts", LOCKED);
     let hold = |path: &str| {
@@ -202,6 +217,9 @@ fn a_file_that_another_program_holds_open_is_left_to_git() {
 
 #[test]
 fn odd_names_are_left_to_git() {
+    if !super::ON {
+        return;
+    }
     let repo = start();
     for odd in [
         "aux.ts",
@@ -227,6 +245,9 @@ fn odd_names_are_left_to_git() {
 
 #[test]
 fn a_time_and_a_size_prove_nothing() {
+    if !super::ON {
+        return;
+    }
     let repo = start();
     let file = repo.0.join("src/a.ts");
     let before = fs::metadata(&file).expect("the file");

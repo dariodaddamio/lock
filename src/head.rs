@@ -2,8 +2,8 @@
 //! before and after a command asks here, so both ends resolve it the same way.
 
 use crate::hook::common_dir;
+use crate::paths::read_text;
 use crate::repo::{git, git_dir, git_text};
-use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -19,7 +19,7 @@ pub fn head(root: &Path) -> Result<Option<String>, String> {
         return ask_git(root);
     }
     let mut from = dir.join("HEAD");
-    let mut text = fs::read_to_string(&from).map_err(|error| unreadable(&from, &error))?;
+    let mut text = read_text(&from).map_err(|error| unreadable(&from, &error))?;
     for _ in 0..DEPTH {
         let value = text.trim();
         if valid_id(value) {
@@ -41,7 +41,7 @@ pub fn head(root: &Path) -> Result<Option<String>, String> {
             .iter()
             .any(|prefix| name.starts_with(prefix));
         from = if own { &dir } else { &common }.join(&name);
-        text = match fs::read_to_string(&from) {
+        text = match read_text(&from) {
             Ok(text) => text,
             Err(error)
                 if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
@@ -61,14 +61,14 @@ pub fn branch(root: &Path) -> Option<String> {
     if common_dir(&dir).join("reftable").is_dir() {
         return git_text(root, &["symbolic-ref", "-q", "HEAD"]).ok();
     }
-    let head = fs::read_to_string(dir.join("HEAD")).ok()?;
+    let head = read_text(dir.join("HEAD")).ok()?;
     head.strip_prefix("ref:")
         .map(|name| name.trim().to_string())
 }
 
 fn packed(common: &Path, name: &str) -> Result<Option<String>, String> {
     let file = common.join("packed-refs");
-    let text = match fs::read_to_string(&file) {
+    let text = match read_text(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(unreadable(&file, &error)),

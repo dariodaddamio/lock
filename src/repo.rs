@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdout, Command, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,6 +20,9 @@ pub const APPROVALS: &str = ".locks/approvals";
 pub const FILE_LOCKS: &str = ".locks/files.json";
 /// The region id that stands for a whole-file lock.
 pub const WHOLE_FILE: &str = "file";
+/// How many bytes of files lock loads at once. A process that runs out of memory cannot
+/// refuse anything, and agents take its end as a yes.
+pub const MOST_CONTENT: u64 = 1 << 29;
 
 pub(crate) fn epoch_seconds() -> u64 {
     SystemTime::now()
@@ -75,10 +78,7 @@ fn git_command(root: &Path) -> Command {
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
-    git_command(root)
-        .args(args)
-        .output()
-        .map_err(|error| format!("could not run git: {error}"))
+    crate::process::output(git_command(root).args(args))
 }
 
 pub fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -143,11 +143,10 @@ pub fn index_entries(
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", plain(index));
     }
-    let output = command
+    command
         .args(["--literal-pathspecs", "ls-files", "-s", "-z", "--"])
-        .args(paths)
-        .output()
-        .map_err(|error| format!("could not run git: {error}"))?;
+        .args(paths);
+    let output = crate::process::output(&mut command)?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
@@ -174,6 +173,23 @@ pub fn read_disk(path: &Path) -> Result<Option<Vec<u8>>, String> {
         }
         Err(error) => Err(format!("could not read {}: {error}", path.display())),
     }
+}
+
+/// Reads many files in the working tree, as `read_disk` does.
+pub fn read_disks(root: &Path, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>, String> {
+    let sizes = paths
+        .iter()
+        .filter_map(|path| fs::metadata(root.join(path)).ok())
+        .map(|found| found.len());
+    if sizes.sum::<u64>() > MOST_CONTENT {
+        return Err(format!(
+            "the files that mention `LOCKED:` or are locked take more than {} MB together, and lock cannot hold that",
+            MOST_CONTENT >> 20
+        ));
+    }
+    crate::direct::at_once(paths, |path| read_disk(&root.join(path)))
+        .into_iter()
+        .collect()
 }
 
 /// The commit that `rev` names. `None` only for a HEAD on a branch without commits; any
@@ -328,10 +344,7 @@ impl View {
     /// large repositories, and slowest on Windows.
     pub fn read_all(&self, root: &Path, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>, String> {
         if let View::Worktree = self {
-            return paths
-                .iter()
-                .map(|path| read_disk(&root.join(path)))
-                .collect();
+            return read_disks(root, paths);
         }
         let ids = self.blobs(root, paths)?;
         let wanted: Vec<(&str, &str)> = ids
@@ -528,27 +541,8 @@ fn talk<T>(
     input: String,
     read: impl FnOnce(ChildStdout) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut child = git_command(root)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("could not run git: {error}"))?;
-    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err("could not talk to git".into());
-    };
-    let (read, written) = std::thread::scope(|scope| {
-        let writer = scope.spawn(move || stdin.write_all(input.as_bytes()));
-        // This drops its end when it stops early, which ends the writer too.
-        let read = read(stdout);
-        (read, writer.join())
-    });
-    let status = child
-        .wait()
-        .map_err(|error| format!("could not run git: {error}"))?;
-    let read = read?;
-    if !matches!(written, Ok(Ok(()))) || !status.success() {
+    let (read, written, status) = crate::process::talk(git_command(root).args(args), &input, read)?;
+    if !written || !status.success() {
         return Err(format!(
             "git {} stopped before it was done ({status}). Run `git fsck` to see what is missing",
             args.join(" ")
@@ -559,12 +553,7 @@ fn talk<T>(
 
 /// What a git command answers to a list of lines.
 pub(crate) fn feed(root: &Path, args: &[&str], input: String) -> Result<Vec<u8>, String> {
-    talk(root, args, input, |mut from| {
-        let mut found = Vec::new();
-        from.read_to_end(&mut found)
-            .map_err(|error| format!("could not read from git: {error}"))?;
-        Ok(found)
-    })
+    talk(root, args, input, crate::process::read_answer)
 }
 
 /// Passes on the kind and the content of git objects, each given as its id and a name for
@@ -588,8 +577,17 @@ pub(crate) fn objects(
     wanted: &[(&str, &str)],
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut found = Vec::with_capacity(wanted.len());
-    each_object(root, wanted, |_, kind, bytes| found.push((kind, bytes)))?;
-    Ok(found)
+    let mut size = 0;
+    each_object(root, wanted, |_, kind, bytes| {
+        size += bytes.len() as u64;
+        if size <= MOST_CONTENT {
+            found.push((kind, bytes));
+        }
+    })?;
+    match size <= MOST_CONTENT {
+        true => Ok(found),
+        false => Err("git has more content for these files than lock can hold at once".into()),
+    }
 }
 
 /// Each answer is `<id> <kind> <size>\n<content>\n`, or `<id> missing\n`.
@@ -617,6 +615,9 @@ fn answers(
             [_, "missing"] => return Err(failed("it is missing")),
             _ => return Err(failed("it gave no answer")),
         };
+        if size > MOST_CONTENT {
+            return Err(failed("it is larger than lock can hold"));
+        }
         let mut content = Vec::new();
         let read = from.by_ref().take(size + 1).read_to_end(&mut content);
         if read.is_err() || content.len() as u64 != size + 1 || content.pop() != Some(b'\n') {
@@ -1516,7 +1517,7 @@ pub fn enclosing_roots(start: &Path) -> Vec<PathBuf> {
 pub fn git_dir(root: &Path) -> PathBuf {
     let dot_git = root.join(".git");
     if dot_git.is_file()
-        && let Ok(text) = fs::read_to_string(&dot_git)
+        && let Ok(text) = crate::paths::read_text(&dot_git)
         && let Some(dir) = one_line(&text).strip_prefix("gitdir:")
     {
         let dir = PathBuf::from(dir.strip_prefix(' ').unwrap_or(dir));

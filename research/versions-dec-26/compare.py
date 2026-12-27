@@ -1,11 +1,13 @@
 """How long an agent waits for lock around one shell command: several versions, taking turns.
 
-Usage: python compare.py <lock> <lock> ...   (RUNS=40)
+Usage: python compare.py <lock> <lock> ...   (RUNS=40, VALUES=<file>)
 
 One sample is the check before the command plus the check after it, as an agent's hooks
-start them. The versions take turns on the same machine and in the same repository.
+start them. The versions take turns on the same machine and in the same repository. With
+VALUES set, every measured value goes to that file as one line of JSON, after a line about the
+machine and the versions.
 """
-import json, os, shutil, statistics, subprocess, sys, tempfile, time
+import json, os, platform, shutil, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 
 RUNS = int(os.environ.get("RUNS", "40"))
@@ -53,7 +55,35 @@ def version(lock):
     return subprocess.run([lock, "--version"], capture_output=True, text=True).stdout.strip()
 
 
+def said(*command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
+
+
+def processor():
+    if sys.platform == "darwin":
+        return said("sysctl", "-n", "machdep.cpu.brand_string")
+    if sys.platform == "win32":
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+            return winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+    lines = Path("/proc/cpuinfo").read_text().splitlines()
+    return next((line.split(":", 1)[1].strip() for line in lines if line.startswith("model name")), platform.machine())
+
+
+def note(**value):
+    if os.environ.get("VALUES"):
+        with open(os.environ["VALUES"], "a", encoding="utf-8") as file:
+            file.write(json.dumps(value) + "\n")
+
+
 names = {lock: version(lock) for lock in LOCKS}
+machine = {"system": platform.platform(), "processor": processor(), "cores": os.cpu_count(),
+           "git": said("git", "--version"), "versions": list(names.values()), "runs": RUNS}
+note(**machine)
+print(f"{machine['system']}, {machine['processor']}, {machine['cores']} cores, {machine['git']}\n")
 print(f"### {sys.platform}, {RUNS} runs of each version, in turn. Median (95th percentile).\n")
 print("| Files | Locks | " + " | ".join(names.values()) + " |\n| ---: | ---: |" + " ---: |" * len(LOCKS))
 for files, locks in ((10, 1), (1_000, 30), (10_000, 300)):
@@ -63,9 +93,11 @@ for files, locks in ((10, 1), (1_000, 30), (10_000, 300)):
     for turn in range(RUNS + 3):
         for lock in LOCKS[turn % len(LOCKS):] + LOCKS[:turn % len(LOCKS)]:
             call = f"{turn}-{LOCKS.index(lock)}"
-            total = check(lock, repo, "PreToolUse", call) + check(lock, repo, "PostToolUse", call)
+            before, after = check(lock, repo, "PreToolUse", call), check(lock, repo, "PostToolUse", call)
+            note(version=names[lock], files=files, locks=locks, turn=turn - 3, warm_up=turn < 3,
+                 before_ms=round(before, 3), after_ms=round(after, 3))
             if turn >= 3:
-                spent[lock].append(total)
+                spent[lock].append(before + after)
     print(f"| {files:,} | {locks} | " + " | ".join(
         f"{statistics.median(v):.0f} ms ({sorted(v)[int(len(v) * .95) - 1]:.0f})" for v in spent.values()) + " |", flush=True)
     # Which versions put back locked text that a command changed?

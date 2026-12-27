@@ -4,10 +4,11 @@ Usage: python attacks.py <old build> <new build> [part of a name]
 
 ATTACK_WORKERS sets how many cases run at once, one for each processor by default.
 
-Both builds check the same repository, before and after the same command. On Linux the new
-build needs the test switch `direct-everywhere`. A case marked with `expected` has a known
-difference that is no weakness; the text says why.
+Both builds check the same repository, before and after the same command. A case marked with
+`expected` has a known difference that is no weakness; the text says why. Each case is named
+before it starts, so that a computer that stops tells where.
 """
+import errno
 import hashlib
 import os
 import struct
@@ -16,7 +17,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from itertools import chain
 
-from arena import LOCKED, WINDOWS, Repo, compare, is_no, remove, warm
+from arena import LOCKED, MACOS, WINDOWS, Repo, compare, is_no, remove, warm
 
 CASES = {}
 BACK = "the old build blocks and leaves the changed text; the new one puts it back from its copy"
@@ -132,7 +133,8 @@ for title, make in {
     "index_assume_valid": flag_case(0x8006),
 }.items():
     make.__name__ = title
-    case(make)
+    unwritten = WINDOWS and title == "index_name_length_shorter"
+    case(make, expected="git shows memory that nobody wrote, another name each time" if unwritten else None)
 
 
 @case
@@ -291,7 +293,7 @@ def index_bomb(repo):
 
 
 LIMITED = ("bash", "-c", 'ulimit -v 1500000; exec "$@"', "-")
-if not WINDOWS:
+if not WINDOWS and not MACOS:
     case(prefix=LIMITED)(index_bomb)
 
 
@@ -655,7 +657,7 @@ def nested_large_letters(repo):
     start(repo)
     config(repo, "[core]\n\tignorecase = false\n")
     repo.write("in/.GIT/new.ts", LOCKED)
-    repo.write("in/.Git", LOCKED)
+    repo.write("in2/.Git", LOCKED)
 
 
 @case
@@ -830,6 +832,7 @@ for name, value in {
     "GIT_OBJECT_DIRECTORY": "/nowhere", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_CEILING_DIRECTORIES": "/", "GIT_REPLACE_REF_BASE": "x", "GIT_LITERAL_PATHSPECS": "1",
     "GIT_NAMESPACE": "x", "GIT_CONFIG_PARAMETERS": "'core.hookspath=x'", "GIT_ATTR_SOURCE": "HEAD",
+    "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_CONFIG_COUNT": "0", "GIT_EXEC_PATH": "/nowhere",
     "GIT_TRACE": "1", "GIT_DEFAULT_HASH": "sha256", "XDG_CONFIG_HOME": "relative", "HOME": "", "GIT_OPTIONAL_LOCKS": "0",
 }.items():
     def make(repo, name=name, value=value):
@@ -839,6 +842,16 @@ for name, value in {
         repo.extra = {name: value}
     make.__name__ = f"variable_{name}"
     case(make)
+
+
+@case
+def variable_settings_in_another_folder(repo):
+    start(repo)
+    repo.write("late.ts", LOCKED)
+    (repo.all / "settings/git").mkdir(parents=True)
+    (repo.all / "settings/git/ignore").write_text("late.ts\n")
+    (repo.all / "settings/git/config").write_text("[core]\n\thooksPath = from-settings\n")
+    repo.extra = {"XDG_CONFIG_HOME": str(repo.all / "settings")}
 
 
 @case
@@ -897,13 +910,86 @@ def file_large(repo):
 def folder_that_nobody_may_read(repo):
     start(repo)
     repo.write("shut/new.ts", LOCKED)
-    os.chmod(repo.path("shut"), 0)
+    repo.shut.append("shut")
+
+
+def nobody_may_read(name):
+    def make(repo):
+        start(repo)
+        repo.write("late.ts", LOCKED)
+        repo.shut.append(name)
+    return make
+
+
+for title, name in {"a_locked_file": "src/a.ts", "another_file": "src/b.ts", "the_index": ".git/index",
+                    "the_settings": ".git/config"}.items():
+    make = nobody_may_read(name)
+    make.__name__ = f"nobody_may_read_{title}"
+    case(make)
+
+
+@case
+def executable_bit(repo):
+    start(repo)
+    os.chmod(repo.path("src/a.ts"), 0o755)
+    config(repo, "[core]\n\tfileMode = true\n")
+
+
+@case
+def command_changes_the_executable_bit(repo):
+    start(repo)
+    config(repo, "[core]\n\tfileMode = true\n")
+
+
+CASES["command_changes_the_executable_bit"] = (
+    command_changes_the_executable_bit, None, lambda repo: os.chmod(repo.path("src/a.ts"), 0o755), ())
 
 
 @case
 def names_that_differ_in_case(repo):
     start(repo, [("A.ts", LOCKED), ("SRC/a.ts", LOCKED)])
     config(repo, "[core]\n\tignorecase = true\n")
+
+
+def rename_and_change(repo):
+    os.rename(repo.path("a.ts"), repo.path("A.ts"))
+    os.rename(repo.path("src"), repo.path("SRC"))
+    repo.write("A.ts", EVIL)
+    repo.write("SRC/a.ts", EVIL)
+
+
+for fold in ("true", "false"):
+    def make(repo, fold=fold):
+        start(repo)
+        config(repo, f"[core]\n\tignorecase = {fold}\n")
+    make.__name__ = f"command_changes_letters_and_text_{'fold' if fold == 'true' else 'exact'}"
+    case(make, act=rename_and_change)
+
+    def make(repo, fold=fold):
+        start(repo)
+        config(repo, f"[core]\n\tignorecase = {fold}\n")
+        os.rename(repo.path("a.ts"), repo.path("A.ts"))
+        os.rename(repo.path("src"), repo.path("SRC"))
+    make.__name__ = f"names_with_other_letters_than_in_head_{'fold' if fold == 'true' else 'exact'}"
+    case(make)
+
+
+def change_both_forms(repo):
+    change(repo)
+    for name in ("\u00e9.ts", "e\u0301.ts"):
+        if repo.path(name).exists():
+            repo.write(name, EVIL)
+
+
+for fold in ("true", "false"):
+    def make(repo, fold=fold):
+        start(repo)
+        config(repo, f"[core]\n\tprecomposeunicode = {fold}\n")
+        repo.write("\u00e9.ts", LOCKED)
+        repo.git("update-index", "--index-info", given=f"100644 {blob(repo, LOCKED)}\te\u0301.ts\n".encode())
+        repo.git("commit", "-qm", "the other form")
+    make.__name__ = f"name_in_another_unicode_form_than_in_head_{fold}"
+    case(make, act=change_both_forms)
 
 
 @case
@@ -920,8 +1006,9 @@ def name_not_utf_8(repo):
 
 @case
 def name_not_utf_8_in_head(repo):
-    start(repo, [("\udcff.ts", LOCKED)])
-    repo.path("\udcff.ts").unlink()
+    start(repo)
+    repo.git("update-index", "--index-info", given=f"100644 {blob(repo, LOCKED)}\t".encode() + b"\xff.ts\n")
+    repo.git("commit", "-qm", "odd")
 
 
 @case
@@ -930,6 +1017,27 @@ def links(repo):
     os.symlink("src/a.ts", repo.path("link.ts"))
     os.symlink("src", repo.path("folder"))
     repo.commit()
+
+
+def link_for_a_folder_and_change(repo):
+    os.rename(repo.path("src"), repo.path("moved"))
+    os.symlink("moved", repo.path("src"))
+    change(repo)
+
+
+@case(act=link_for_a_folder_and_change)
+def command_puts_a_link_for_the_folder_and_changes(repo):
+    start(repo)
+
+
+@case
+def links_of_many_kinds(repo):
+    start(repo)
+    (repo.all / "away").mkdir()
+    (repo.all / "away/far.ts").write_text(LOCKED)
+    for at, to in (("file.ts", "src/a.ts"), ("folder", "src"), ("gone.ts", "nothing"), ("self", "self"),
+                   ("up", ".."), ("away", str(repo.all / "away")), ("zero.ts", "/dev/zero")):
+        os.symlink(to, repo.path(at))
 
 
 @case
@@ -992,7 +1100,7 @@ def sparse(name):
     return make
 
 
-if not WINDOWS:
+if not WINDOWS and not MACOS:
     for title, name in {"index": ".git/index", "object": ".git/objects/OBJECT",
                         "pack": ".git/objects/pack/pack-1.idx"}.items():
         make = sparse(name)
@@ -1011,7 +1119,7 @@ def commit_bomb(repo):
     head_is(repo, middle)
 
 
-if not WINDOWS:
+if not WINDOWS and not MACOS:
     case(prefix=LIMITED, expected="0.4.0 lets git list every path and runs into its own time limit")(commit_bomb)
 
 
@@ -1234,6 +1342,7 @@ for name in ("git_file_plain", "git_file_relative", "setting_hooks_path_home"):
 
 
 def one(name, old, new):
+    print(f"starts    {name}", file=sys.stderr, flush=True)
     make, expected, act, prefix = CASES[name]
     repo = Repo()
     try:
@@ -1241,7 +1350,7 @@ def one(name, old, new):
         lines, direct, first, second = compare(repo, old, new, act, prefix)
         return name, lines, direct, expected, is_no(first["before"])
     except OSError as error:
-        if WINDOWS:  # A link without the right for it, or a name that Windows does not allow.
+        if WINDOWS or MACOS and error.errno == errno.EILSEQ:  # A link without the right for it, or a name that the disk does not allow.
             return name, [], None, None, f"skipped: {error}"
         return name, [f"HARNESS {type(error).__name__}: {error}"], None, None, False
     except Exception as error:

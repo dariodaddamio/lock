@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.1] <sub>December 26, 2026</sub>
+
+### Faster on macOS and Linux too
+
+- On macOS and Linux, Lock now reads Git's files itself instead of starting Git several times, as
+  0.5.0 does on Windows. With 1,000 files, the checks around a shell command are 5 to 10 times
+  faster than in 0.5.0. Lock still asks Git about everything it doesn't fully know.
+- This works with Git from Homebrew and with Apple's Git from Xcode or the Command Line Tools.
+- Lock refuses a command if Git needs more than 3 GB of memory to read the repository, or if the
+  files with locks take more than 512 MB together.
+- Lock recognizes the agent that started it more reliably, and no longer runs `ps` for that.
+- Fixed a security gap on macOS and Linux where a command could keep the check after it from
+  finishing, so that a change to locked text stayed.
+- Fixed a security gap on Windows where Lock allowed commands in a repository that Git itself
+  refuses, and could miss a new lock there.
+
+> **Upgrading**
+>
+> Run `lock update`. Your locks, approvals and hooks stay as they are.
+
 ## [0.5.0] <sub>December 26, 2026</sub>
 
 ### Faster on Windows
@@ -293,6 +313,7 @@ written in its short form, such as `RUNNER~1`.
 `lock install` adds the hooks and `lock uninstall` removes them. Downloads for macOS, Linux and
 Windows include checksums.
 
+[0.5.1]: https://github.com/dariodaddamio/lock/releases/tag/v0.5.1
 [0.5.0]: https://github.com/dariodaddamio/lock/releases/tag/v0.5.0
 [0.4.1]: https://github.com/dariodaddamio/lock/releases/tag/v0.4.1
 [0.4.0]: https://github.com/dariodaddamio/lock/releases/tag/v0.4.0

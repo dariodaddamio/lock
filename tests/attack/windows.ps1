@@ -38,9 +38,8 @@ $newExe = Join-Path (Get-Location) "target\release\lock.exe"
 Part "build both" {
     cargo build --release --locked
     if (-not (Test-Path $oldExe)) {
-        # The commit of the release 0.4.1.
         git worktree prune
-        git worktree add --detach $source 91e1c4d
+        git worktree add --detach $source v0.4.1
         cargo build --release --locked --manifest-path "$source\Cargo.toml" --target-dir "$source\target"
     }
 }
