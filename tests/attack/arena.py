@@ -17,6 +17,10 @@ from pathlib import Path
 
 WINDOWS = os.name == "nt"
 MACOS = sys.platform == "darwin"
+if WINDOWS:
+    import ctypes
+    SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX = 0x1, 0x2, 0x8000
+    ctypes.windll.kernel32.SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX)
 LISTS_IN_3_GB = [] if WINDOWS else ["bash", "-c", 'ulimit -v 3000000 2>/dev/null; exec "$@"', "-"]
 LOCKED = "// LOCKED: a START\nx\n// LOCKED: a END\n"
 
