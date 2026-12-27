@@ -24,8 +24,8 @@ explains the test and what it leaves out.
 
 Runs: [Windows, Linux and macOS with Homebrew's Git](https://github.com/dariodaddamio/lock/actions/runs/52036222297),
 [macOS with Apple's Git](https://github.com/dariodaddamio/lock/actions/runs/52036363103). `values/` has every measured value, with the processor
-and the version of Git in the first line. In a separate step, every version put back locked text
-that a plain command had changed.
+and the version of Git in the first line. In a separate step, the script changed
+locked text between the two checks, and every version put it back.
 
 To repeat it, start the workflow **Compare the released versions** in a fork, or run
 `python compare.py <lock> <lock> ...` with released binaries (`VALUES=<file>` keeps each value).
@@ -50,5 +50,5 @@ in the same generated repository, on GitHub-hosted runners, on December 26, 2026
 | | 1,000 | 30 | 9 ms (10) | 17 ms (18) | 151 ms (154) | 73 ms (77) | 76 ms (80) |
 | | 10,000 | 300 | 59 ms (61) | 66 ms (69) | 1,362 ms (1,386) | 330 ms (337) | 342 ms (348) |
 
-In a separate step, every version put back locked text that a plain command had changed, on every
-system and at every size. The test doesn't show what else a version protects against.
+In a separate step, the script changed locked text between the two checks. Every version put it
+back, on every system and at every size. The test doesn't show what else a version protects against.

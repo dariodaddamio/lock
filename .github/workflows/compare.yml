@@ -24,23 +24,35 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Use the Git from Apple
         if: matrix.apple
         run: echo "/usr/bin" >> "$GITHUB_PATH"
-      - name: Download the released versions and compare them
+      - name: Download the released versions
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSIONS: ${{ inputs.versions }}
+          FILE: ${{ matrix.file }}
+        run: |
+          for v in $VERSIONS; do
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version: $v"; exit 1; }
+            mkdir -p "$RUNNER_TEMP/$v"
+            cd "$RUNNER_TEMP/$v"
+            gh release download "v$v" --repo dariodaddamio/lock --pattern "$FILE"
+            case "$FILE" in *.zip) 7z x -y "$FILE" >/dev/null;; *) tar xzf "$FILE";; esac
+          done
+      # A separate step, so that the released programs never see the token.
+      - name: Compare them
+        shell: bash
+        env:
           VALUES: values.jsonl
           VERSIONS: ${{ inputs.versions }}
+          PROGRAM: ${{ matrix.os == 'windows-latest' && 'lock.exe' || 'lock' }}
         run: |
           list=()
-          for v in $VERSIONS; do
-            mkdir -p "$RUNNER_TEMP/$v" && cd "$RUNNER_TEMP/$v"
-            gh release download "v$v" --repo dariodaddamio/lock --pattern "${{ matrix.file }}"
-            case "${{ matrix.file }}" in *.zip) 7z x -y "${{ matrix.file }}" >/dev/null; list+=("$PWD/lock.exe");; *) tar xzf "${{ matrix.file }}"; list+=("$PWD/lock");; esac
-          done
-          cd "$GITHUB_WORKSPACE"
+          for v in $VERSIONS; do list+=("$RUNNER_TEMP/$v/$PROGRAM"); done
           command -v git; git --version
           py="$(command -v python3 || command -v python)"
           "$py" -u research/versions-dec-26/compare.py "${list[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
