@@ -34,8 +34,11 @@ def environment(work):
 
 def remove(root):
     """git makes its object files read-only, and Windows does not delete such a file."""
+    os.chmod(root, 0o700)
     for folder, folders, files in os.walk(root):
-        os.chmod(folder, 0o700)
+        for name in folders:
+            if not os.path.islink(os.path.join(folder, name)):
+                os.chmod(os.path.join(folder, name), 0o700)
         for name in files if WINDOWS else []:
             try:
                 os.chmod(os.path.join(folder, name), 0o600)
@@ -134,7 +137,7 @@ def state(repo):
         for name in files:
             path = place / name
             if path.name in ("index", "COMMIT_EDITMSG", "FETCH_HEAD") or "logs" in path.parts or \
-                    path.name.startswith("sharedindex."):
+                    path.name.startswith(("sharedindex.", "fsmonitor--daemon")):
                 continue
             shown = os.fsencode(path.relative_to(repo.all)).decode(errors="replace")
             try:

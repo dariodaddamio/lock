@@ -53,6 +53,7 @@ impl Repo {
         fs::create_dir_all(&dir).expect("a folder");
         let repo = Repo(fs::canonicalize(dir).expect("its real path"));
         repo.git(&["init", "-q", "-b", "main"]);
+        repo.git(&["config", "maintenance.auto", "false"]);
         repo.git(&["config", "user.name", "test"]);
         repo.git(&["config", "user.email", "test@example.com"]);
         repo

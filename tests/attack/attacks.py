@@ -8,6 +8,7 @@ Both builds check the same repository, before and after the same command. A case
 `expected` has a known difference that is no weakness; the text says why. Each case is named
 before it starts, so that a computer that stops tells where.
 """
+import errno
 import hashlib
 import os
 import struct
@@ -132,7 +133,8 @@ for title, make in {
     "index_assume_valid": flag_case(0x8006),
 }.items():
     make.__name__ = title
-    case(make)
+    unwritten = WINDOWS and title == "index_name_length_shorter"
+    case(make, expected="git shows memory that nobody wrote, another name each time" if unwritten else None)
 
 
 @case
@@ -655,7 +657,7 @@ def nested_large_letters(repo):
     start(repo)
     config(repo, "[core]\n\tignorecase = false\n")
     repo.write("in/.GIT/new.ts", LOCKED)
-    repo.write("in/.Git", LOCKED)
+    repo.write("in2/.Git", LOCKED)
 
 
 @case
@@ -963,8 +965,9 @@ def name_not_utf_8(repo):
 
 @case
 def name_not_utf_8_in_head(repo):
-    start(repo, [("\udcff.ts", LOCKED)])
-    repo.path("\udcff.ts").unlink()
+    start(repo)
+    repo.git("update-index", "--index-info", given=f"100644 {blob(repo, LOCKED)}\t".encode() + b"\xff.ts\n")
+    repo.git("commit", "-qm", "odd")
 
 
 @case
@@ -1306,7 +1309,7 @@ def one(name, old, new):
         lines, direct, first, second = compare(repo, old, new, act, prefix)
         return name, lines, direct, expected, is_no(first["before"])
     except OSError as error:
-        if WINDOWS:  # A link without the right for it, or a name that Windows does not allow.
+        if WINDOWS or MACOS and error.errno == errno.EILSEQ:  # A link without the right for it, or a name that the disk does not allow.
             return name, [], None, None, f"skipped: {error}"
         return name, [f"HARNESS {type(error).__name__}: {error}"], None, None, False
     except Exception as error:
