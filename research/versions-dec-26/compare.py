@@ -31,7 +31,7 @@ def build(root, files, locks):
         if n < locks:
             text = (f"{BODY}\n/* LOCKED: copy-{n} START */\n"
                     f'export const tagline{n} = "Pay for what you ship.";\n/* LOCKED: copy-{n} END */\n')
-        path.write_text(text + "\n", newline="\n")
+        path.write_bytes((text + "\n").encode())
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "init")
     return repo

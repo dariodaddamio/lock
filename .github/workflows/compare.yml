@@ -1,0 +1,51 @@
+name: Compare the released versions
+# Repeats the measurement of https://lock.dariodaddamio.com/benchmarks/ with the released
+# binaries. In a fork, start it on the Actions tab.
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: Versions to compare, oldest first
+        default: "0.3.6 0.4.0 0.5.0 0.5.1"
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest, file: lock-x86_64-unknown-linux-musl.tar.gz }
+          - { name: Windows, os: windows-latest, file: lock-x86_64-pc-windows-msvc.zip }
+          - { name: macOS with Git from Homebrew, os: macos-latest, file: lock-aarch64-apple-darwin.tar.gz }
+          - { name: macOS with Git from Apple, os: macos-latest, file: lock-aarch64-apple-darwin.tar.gz, apple: true }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the Git from Apple
+        if: matrix.apple
+        run: echo "/usr/bin" >> "$GITHUB_PATH"
+      - name: Download the released versions and compare them
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALUES: values.jsonl
+          VERSIONS: ${{ inputs.versions }}
+        run: |
+          list=()
+          for v in $VERSIONS; do
+            mkdir -p "$RUNNER_TEMP/$v" && cd "$RUNNER_TEMP/$v"
+            gh release download "v$v" --repo dariodaddamio/lock --pattern "${{ matrix.file }}"
+            case "${{ matrix.file }}" in *.zip) 7z x -y "${{ matrix.file }}" >/dev/null; list+=("$PWD/lock.exe");; *) tar xzf "${{ matrix.file }}"; list+=("$PWD/lock");; esac
+          done
+          cd "$GITHUB_WORKSPACE"
+          command -v git; git --version
+          py="$(command -v python3 || command -v python)"
+          "$py" -u research/versions-dec-26/compare.py "${list[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: values ${{ matrix.name }}
+          path: values*.jsonl
+          if-no-files-found: ignore
