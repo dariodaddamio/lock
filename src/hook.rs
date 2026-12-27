@@ -20,6 +20,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// Claude Code and Codex share the `PreToolUse` output contract. Only Claude Code
 /// shows a hook's question to the person.
@@ -105,6 +106,9 @@ const SAFE_TOOLS: [&str; 34] = [
     "read_lints",
 ];
 const WATCHDOG_SECONDS: u64 = 50;
+/// After this time lock goes on without git. The rest of the hosts' minute is for putting
+/// locked text back from the copies.
+pub(crate) const GIT_SECONDS: u64 = 45;
 
 /// What the hook answers.
 pub enum Outcome {
@@ -139,6 +143,7 @@ pub fn run(host: Host) -> i32 {
             if is_pre_event(&payload) {
                 watchdog(host);
             }
+            crate::process::stop_after(Duration::from_secs(GIT_SECONDS));
             decide(host, &payload)
         });
     if !claim_answer() {
@@ -244,7 +249,7 @@ fn claim_answer() -> bool {
 /// tool runs, where denying is safe and nothing has been put back yet.
 fn watchdog(host: Host) {
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(WATCHDOG_SECONDS));
+        std::thread::sleep(Duration::from_secs(WATCHDOG_SECONDS));
         if let Some(answer) = watchdog_answer(host) {
             println!("{answer}");
             eprintln!("{WATCHDOG_REASON}");
@@ -949,7 +954,7 @@ pub(crate) fn protected_dirs(root: &Path, settings: Option<&Settings>) -> Vec<Pa
 /// The shared git directory of a linked worktree, where its hooks live, or the git
 /// directory itself.
 pub(crate) fn common_dir(git: &Path) -> PathBuf {
-    match fs::read_to_string(git.join("commondir")) {
+    match crate::paths::read_text(git.join("commondir")) {
         Ok(text) => {
             let dir = PathBuf::from(one_line(&text));
             if dir.is_absolute() {
@@ -990,6 +995,10 @@ fn config_may_set_hooks_path(git: &Path, common: &Path) -> bool {
         home.join(".gitconfig"),
         xdg.join("git").join("config"),
         PathBuf::from("/etc/gitconfig"),
+        PathBuf::from("/opt/homebrew/etc/gitconfig"),
+        PathBuf::from("/usr/local/etc/gitconfig"),
+        PathBuf::from("/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig"),
+        PathBuf::from("/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig"),
         PathBuf::from(r"C:\Program Files\Git\etc\gitconfig"),
     ];
     files.iter().any(|file| {
@@ -1526,6 +1535,7 @@ mod tests {
         // The deadline must stay below the hosts' default hook timeouts, so the deny
         // arrives before a host gives up and runs the tool call.
         const { assert!(super::WATCHDOG_SECONDS < 60) };
+        const { assert!(super::GIT_SECONDS < super::WATCHDOG_SECONDS) };
         // A wait for another agent's check ends with its own message before this.
         const { assert!(crate::watch::SYNCHRONIZE_WAIT_SECONDS < super::WATCHDOG_SECONDS) };
         super::ANSWERED.store(false, std::sync::atomic::Ordering::SeqCst);

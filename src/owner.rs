@@ -38,17 +38,33 @@ fn launcher(name: &str) -> bool {
     LAUNCHERS.contains(&name)
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct Process {
+    parent: u32,
+    name: String,
+    started: u64,
+}
+
 /// The agent process that started this hook, as `{"pid", "started", "name"}`.
 pub fn current() -> Option<Value> {
-    let mut pid = std::process::id();
     let mut processes = sys::Processes::default();
+    let (pid, agent) = agent_above(std::process::id(), |pid| processes.find(pid))?;
+    Some(json!({ "pid": pid, "started": sys::text(agent.started), "name": agent.name }))
+}
+
+fn agent_above(pid: u32, mut find: impl FnMut(u32) -> Option<Process>) -> Option<(u32, Process)> {
+    let mut child = find(pid)?;
     for _ in 0..DEPTH {
-        let (parent, _) = processes.parent_and_name(pid)?;
-        let (_, name) = processes.parent_and_name(parent)?;
-        if !launcher(&name) {
-            return Some(json!({ "pid": parent, "started": sys::started(parent)?, "name": name }));
+        let pid = child.parent;
+        let parent = find(pid)?;
+        let took_over_the_id = parent.started > child.started;
+        if took_over_the_id {
+            return None;
         }
-        pid = parent;
+        if !launcher(&parent.name) {
+            return Some((pid, parent));
+        }
+        child = parent;
     }
     None
 }
@@ -57,11 +73,12 @@ pub fn current() -> Option<Value> {
 pub fn alive(owner: &Value) -> Option<bool> {
     let pid = u32::try_from(owner.get("pid")?.as_u64()?).ok()?;
     let started = owner.get("started")?.as_str()?;
-    Some(sys::started(pid).as_deref() == Some(started))
+    Some(sys::started_like(pid, started).as_deref() == Some(started))
 }
 
 #[cfg(windows)]
 mod sys {
+    use super::Process;
     use std::collections::HashMap;
     use std::ffi::c_void;
 
@@ -130,15 +147,23 @@ mod sys {
     pub struct Processes(Option<HashMap<u32, (u32, String)>>);
 
     impl Processes {
-        /// The parent of `pid` and the name of `pid`'s program.
-        pub fn parent_and_name(&mut self, pid: u32) -> Option<(u32, String)> {
-            if let Some(found) = asked(pid) {
-                return Some(found);
-            }
-            if self.0.is_none() {
-                self.0 = listed();
-            }
-            self.0.as_ref()?.get(&pid).cloned()
+        /// What is known about a process that runs.
+        pub fn find(&mut self, pid: u32) -> Option<Process> {
+            let started = created(pid)?;
+            let (parent, name) = match asked(pid) {
+                Some(found) => found,
+                None => {
+                    if self.0.is_none() {
+                        self.0 = listed();
+                    }
+                    self.0.as_ref()?.get(&pid).cloned()?
+                }
+            };
+            Some(Process {
+                parent,
+                name,
+                started,
+            })
         }
     }
 
@@ -192,8 +217,18 @@ mod sys {
         }
     }
 
-    /// When `pid` started, as text, or `None` when no such process runs.
-    pub fn started(pid: u32) -> Option<String> {
+    /// The time as the record of a snapshot has it.
+    pub fn text(started: u64) -> String {
+        started.to_string()
+    }
+
+    /// When a process started, in the form of an earlier record.
+    pub fn started_like(pid: u32, _recorded: &str) -> Option<String> {
+        created(pid).map(text)
+    }
+
+    /// When `pid` started, or `None` when no such process runs.
+    pub fn created(pid: u32) -> Option<u64> {
         // SAFETY: the process handle is checked and closed; the out parameters are
         // local values that outlive the calls.
         unsafe {
@@ -208,48 +243,94 @@ mod sys {
                 && GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) != 0;
             CloseHandle(process);
             let created: FileTime = created;
-            ok.then(|| ((u64::from(created.high) << 32) | u64::from(created.low)).to_string())
+            ok.then(|| (u64::from(created.high) << 32) | u64::from(created.low))
         }
     }
 }
 
 #[cfg(not(windows))]
 mod sys {
+    use super::Process;
     use std::process::Command;
 
-    fn ps(pid: u32, field: &str) -> Option<String> {
-        let output = Command::new("ps")
-            .args(["-o", &format!("{field}="), "-p", &pid.to_string()])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        (output.status.success() && !text.is_empty()).then_some(text)
-    }
+    const START: &str = "start ";
 
     /// Has nothing to keep here. The empty field lets `default` make it, as on Windows.
     #[derive(Default)]
     pub struct Processes(());
 
     impl Processes {
-        pub fn parent_and_name(&mut self, pid: u32) -> Option<(u32, String)> {
-            let parent = if pid == std::process::id() {
-                std::os::unix::process::parent_id()
-            } else {
-                ps(pid, "ppid")?.parse().ok()?
-            };
-            Some((parent, ps(pid, "comm")?))
+        /// What is known about a process that runs.
+        pub fn find(&mut self, pid: u32) -> Option<Process> {
+            process(pid)
         }
     }
 
-    pub fn started(pid: u32) -> Option<String> {
-        ps(pid, "lstart")
+    /// The time as the record of a snapshot has it.
+    pub fn text(started: u64) -> String {
+        format!("{START}{started}")
+    }
+
+    /// When a process started, in the form of an earlier record. Up to 0.5.0 that was the time
+    /// that `ps` shows.
+    pub fn started_like(pid: u32, recorded: &str) -> Option<String> {
+        if recorded.starts_with(START) {
+            return process(pid).map(|found| text(found.started));
+        }
+        let output = Command::new("ps")
+            .args(["-o", "lstart=", "-p", &pid.to_string()])
+            .output()
+            .ok()?;
+        let shown = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (output.status.success() && !shown.is_empty()).then_some(shown)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn process(pid: u32) -> Option<Process> {
+        const PARENT: usize = 1;
+        const STARTED: usize = 19;
+        let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+        let stat = String::from_utf8_lossy(&stat);
+        let (start, after_name) = stat.rsplit_once(") ")?;
+        let fields: Vec<&str> = after_name.split(' ').collect();
+        Some(Process {
+            parent: fields.get(PARENT)?.parse().ok()?,
+            name: start.split_once('(')?.1.to_string(),
+            started: fields.get(STARTED)?.parse().ok()?,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn process(pid: u32) -> Option<Process> {
+        // SAFETY: the struct is plain numbers and letters, and the call gets its size and
+        // tells how much of it was filled.
+        let found = unsafe {
+            let mut found: libc::proc_bsdinfo = std::mem::zeroed();
+            let size = std::mem::size_of_val(&found) as i32;
+            let into = (&raw mut found).cast();
+            let filled = libc::proc_pidinfo(pid as i32, libc::PROC_PIDTBSDINFO, 0, into, size);
+            (filled == size).then_some(found)?
+        };
+        let letters = found.pbi_comm.iter().map(|letter| *letter as u8);
+        let name: Vec<u8> = letters.take_while(|letter| *letter != 0).collect();
+        Some(Process {
+            parent: found.pbi_ppid,
+            name: String::from_utf8_lossy(&name).into_owned(),
+            started: found.pbi_start_tvsec * 1_000_000 + found.pbi_start_tvusec,
+        })
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn process(_pid: u32) -> Option<Process> {
+        None
     }
 }
 
 /// The recorded start time of a process, for tests in other modules.
 #[cfg(test)]
 pub fn tests_started(pid: u32) -> String {
-    sys::started(pid).expect("start time")
+    let found = sys::Processes::default().find(pid);
+    sys::text(found.expect("a process that runs").started)
 }
 
 #[cfg(test)]
@@ -261,7 +342,7 @@ mod tests {
     #[test]
     fn a_running_process_is_alive_and_an_exited_one_is_not() {
         let me = std::process::id();
-        let record = json!({ "pid": me, "started": sys::started(me).expect("own start time") });
+        let record = json!({ "pid": me, "started": tests_started(me) });
         assert_eq!(alive(&record), Some(true));
         let mut child = std::process::Command::new("git")
             .arg("--version")
@@ -269,7 +350,8 @@ mod tests {
             .spawn()
             .expect("git runs");
         let pid = child.id();
-        let started = sys::started(pid);
+        let started = sys::Processes::default().find(pid);
+        let started = started.map(|found| sys::text(found.started));
         child.wait().expect("git exits");
         let gone = json!({ "pid": pid, "started": started.unwrap_or_else(|| "0".into()) });
         assert_eq!(alive(&gone), Some(false));
@@ -288,6 +370,72 @@ mod tests {
         assert_eq!(all.get(&me), Some(&(parent, name)));
         assert_eq!(sys::asked(parent), all.get(&parent).cloned());
         assert_eq!(sys::asked(3), None, "no process has an odd id");
+    }
+
+    #[test]
+    fn a_process_that_started_after_its_child_is_not_the_parent() {
+        let process = |parent, name: &str, started| Process {
+            parent,
+            name: name.into(),
+            started,
+        };
+        let agent_started = |agent, shell| {
+            let found = agent_above(3, |pid| match pid {
+                3 => Some(process(2, "lock", 300)),
+                2 => Some(process(1, "bash", shell)),
+                1 => Some(process(0, "claude", agent)),
+                _ => None,
+            });
+            found.map(|(pid, _)| pid)
+        };
+        assert_eq!(agent_started(100, 200), Some(1));
+        assert_eq!(agent_started(200, 200), Some(1), "in the same moment");
+        assert_eq!(
+            agent_started(201, 200),
+            None,
+            "a new process with the id of the agent"
+        );
+        assert_eq!(
+            agent_started(100, 301),
+            None,
+            "a new process with the id of the shell"
+        );
+    }
+
+    #[test]
+    fn the_system_names_the_parent_of_this_process() {
+        let mut child = std::process::Command::new("git")
+            .args(["cat-file", "--batch"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("git runs");
+        let mut processes = sys::Processes::default();
+        let me = processes.find(std::process::id()).expect("this process");
+        let found = processes.find(child.id());
+        drop(child.stdin.take());
+        child.wait().expect("git ends");
+        if let Some(found) = found {
+            assert_eq!(found.parent, std::process::id());
+            assert!(found.started >= me.started);
+            assert!(!found.name.is_empty());
+        }
+        assert!(!me.name.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_of_an_earlier_version_still_counts() {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "lstart=", "-p", &std::process::id().to_string()])
+            .output();
+        let Some(shown) = output.ok().filter(|output| output.status.success()) else {
+            return;
+        };
+        let shown = String::from_utf8_lossy(&shown.stdout).trim().to_string();
+        let record = json!({ "pid": std::process::id(), "started": shown });
+        assert_eq!(alive(&record), Some(true));
     }
 
     #[test]

@@ -239,7 +239,7 @@ pub fn retried(root: &Path, session: &str, asks: &[Ask]) -> Result<bool, String>
         return Ok(true);
     }
     fs::create_dir_all(refused(root)).map_err(|error| error.to_string())?;
-    fs::write(
+    crate::paths::write(
         &mark,
         format!("{:#}\n", json!({ "created": epoch_seconds() })),
     )
@@ -261,7 +261,7 @@ pub fn save(root: &Path, session: &str, call: &str, asks: &[Ask]) -> Result<(), 
     });
     fs::create_dir_all(tickets(root)).map_err(|error| error.to_string())?;
     let file = ticket(root, call);
-    fs::write(&file, format!("{record:#}\n")).map_err(|error| error.to_string())?;
+    crate::paths::write(&file, format!("{record:#}\n")).map_err(|error| error.to_string())?;
     watch::keep_state(root, &file);
     Ok(())
 }

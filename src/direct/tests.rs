@@ -1,7 +1,7 @@
 //! Compares what lock reads itself with what git answers, in repositories that are made at
 //! random, and tries the ways in which a command could use the difference.
 
-use super::config::Settings;
+use super::config::{Settings, knows_this_git};
 use super::ignore::ignored;
 use super::objects::{Store, blob_id, from_hex};
 use super::scan::{Scan, scan};
@@ -33,7 +33,7 @@ pub(super) fn look(root: &Path, head: Option<&str>) -> Option<Scan> {
     scan(root, Settings::from_files(root).as_ref(), head)
 }
 
-fn hooks(root: &Path) -> Option<String> {
+pub(super) fn hooks(root: &Path) -> Option<String> {
     super::hooks_folder(root, &Settings::from_files(root)?)
 }
 
@@ -393,8 +393,10 @@ fn other_worktrees_submodules_and_sparse_checkouts() {
     let inside = Repo(repo.0.join("inside"));
     inside.same_as_git("in a linked worktree");
     let shown = git_text(&inside.0, &["rev-parse", "--git-path", "hooks"]).expect("hooks");
-    assert_eq!(hooks(&inside.0), Some(shown));
-    assert_eq!(hooks(&repo.0).as_deref(), Some(".git/hooks"));
+    if knows_this_git() {
+        assert_eq!(hooks(&inside.0), Some(shown));
+        assert_eq!(hooks(&repo.0).as_deref(), Some(".git/hooks"));
+    }
 
     let head = git_text(&repo.0, &["rev-parse", "HEAD"]).expect("HEAD");
     let link = format!("160000,{head},module");
@@ -416,7 +418,7 @@ fn other_worktrees_submodules_and_sparse_checkouts() {
 
 #[test]
 fn the_settings_are_those_of_git() {
-    if !super::ON {
+    if !super::ON || !knows_this_git() {
         return;
     }
     let repo = Repo::new();
@@ -678,13 +680,18 @@ fn long_paths_and_odd_names() {
     let deep = format!("{}a.ts", "a folder with a long name/".repeat(9));
     repo.write("b.ts", "LOCKED: b\n");
     repo.write(&deep, "LOCKED: a\n");
-    assert!(repo.listed().is_none(), "a path that git may not open");
-    repo.git(&["config", "core.longpaths", "true"]);
+    if cfg!(windows) {
+        assert!(repo.listed().is_none(), "a path that git may not open");
+        repo.git(&["config", "core.longpaths", "true"]);
+    }
     repo.same_as_git("long paths");
     // The real path of the repository lets lock make names that other programs cannot open.
     for odd in ["end./f.ts", "end /f.ts", "nul.txt", "COM1", "dot."] {
         repo.write(odd, "LOCKED: c\n");
-        assert!(repo.listed().is_none(), "{odd}");
+        match cfg!(windows) {
+            true => assert!(repo.listed().is_none(), "{odd}"),
+            false => repo.same_as_git(odd),
+        }
         let first = odd.split('/').next().expect("a name");
         let path = repo.0.join(first);
         let _ = fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path));
@@ -1026,7 +1033,9 @@ fn a_repository_that_git_reads_in_another_way_is_left_to_git() {
     repo.commit();
     let other = Repo::new();
     let elsewhere = crate::paths::plain(&other.0.join(".git"));
-    assert_eq!(hooks(&repo.0).as_deref(), Some(".git/hooks"));
+    if knows_this_git() {
+        assert_eq!(hooks(&repo.0).as_deref(), Some(".git/hooks"));
+    }
     for text in [elsewhere.as_str(), ".", ""] {
         repo.write(".git/commondir", format!("{text}\n"));
         assert_eq!(hooks(&repo.0), None, "{text:?}");
@@ -1069,8 +1078,10 @@ fn a_folder_that_only_looks_like_git_is_searched() {
     repo.git(&["config", "core.ignorecase", "false"]);
     assert!(repo.listed().is_none());
     repo.git(&["config", "core.ignorecase", "true"]);
-    #[cfg(not(windows))]
-    repo.same_as_git("without a difference between large and small letters");
+    match repo.0.join("in/.git").exists() {
+        true => assert!(repo.listed().is_none(), "the disk takes both for one name"),
+        false => repo.same_as_git("without a difference between large and small letters"),
+    }
 }
 
 /// Why: git reads `!src/a**/x.ts` as if there were a slash before the stars, so it keeps
@@ -1088,7 +1099,7 @@ fn stars_after_letters_are_left_to_git() {
 /// Why: git before 2.45 looks for another file than the one that the setting names.
 #[test]
 fn a_tab_in_a_path_is_left_to_git() {
-    if !super::ON {
+    if !super::ON || !knows_this_git() {
         return;
     }
     let repo = Repo::new();

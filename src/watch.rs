@@ -39,7 +39,8 @@ use crate::repo::{
     APPROVALS, Approval, FILE_LOCKS, Records, View, WHOLE_FILE, added_approvals,
     committed_approvals, disk_approvals, disk_locks, epoch_seconds, feed, git, git_dir, git_text,
     index_entries, inventory, leads, lock_state, odd_name, parse_approval, parse_file_locks,
-    read_disk, unsupported_among, used_approvals, violations_between, violations_to_repair,
+    read_disk, read_disks, unsupported_among, used_approvals, violations_between,
+    violations_to_repair,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -217,7 +218,7 @@ fn unaccepted(root: &Path) -> PathBuf {
 /// it.
 fn accepted(root: &Path, head: Option<&str>) -> Option<String> {
     let head = head?;
-    let list = fs::read_to_string(unaccepted(root)).unwrap_or_default();
+    let list = crate::paths::read_text(unaccepted(root)).unwrap_or_default();
     match list
         .lines()
         .filter_map(|line| line.split_once(' '))
@@ -469,7 +470,7 @@ impl Beside {
             .map(|path| read_disk(&path).map(|bytes| (path, bytes)))
             .collect::<Result<Vec<_>, _>>()?;
         let (from, to) = (git_dir(root).join("index"), dir.join(INDEX));
-        if from.exists() {
+        if from.is_file() {
             fs::hard_link(&from, &to)
                 .or_else(|_| fs::copy(&from, &to).map(|_| ()))
                 .map_err(|error| format!("could not copy the index: {error}"))?;
@@ -538,7 +539,7 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
     crate::trace::step("prepare: found the commit hook");
     let settings = settings.as_ref();
     let beside = || Beside::read(root, &dir, settings, &state_dirs, &pre_commit);
-    let (scan, beside) = std::thread::scope(|scope| {
+    let (mut scan, beside) = std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().spawn_scoped(scope, beside);
         let scan = direct::scan(root, settings, head.as_deref());
         // Without a thread left, this one does the work.
@@ -577,13 +578,24 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
     };
     let watched = watched(root, &pre_commit, marked, head.as_deref())?;
     note_clone(root)?;
-    let read = |path: &String| scan.as_ref().and_then(|scan| scan.contents.get(path));
-    let contents: Vec<Option<Vec<u8>>> = at_once(&watched, |path| match read(path) {
-        Some(bytes) => Ok(Some(bytes.clone())),
-        None => read_disk(&root.join(path)),
-    })
-    .into_iter()
-    .collect::<Result<_, _>>()?;
+    let mut scanned = match &mut scan {
+        Some(scan) => std::mem::take(&mut scan.contents),
+        None => HashMap::new(),
+    };
+    let others: Vec<String> = watched
+        .iter()
+        .filter(|path| !scanned.contains_key(*path))
+        .cloned()
+        .collect();
+    let mut others_read = read_disks(root, &others)?.into_iter();
+    let contents: Vec<Option<Vec<u8>>> = watched
+        .iter()
+        .map(|path| {
+            scanned
+                .remove(path)
+                .or_else(|| others_read.next().flatten())
+        })
+        .collect();
     crate::trace::step("prepare: read watched files");
     // The check after the call compares with HEAD, so git has to have it. This says before
     // the call what is damaged.
@@ -656,9 +668,9 @@ pub fn prepare(root: &Path, session: &str, background: bool) -> Result<Prepared,
         .collect();
     // The scan follows no link, so a file that it read has none on the way to it.
     // The files that are always watched were looked at with the settings.
-    let unseen = watched
+    let unseen = others
         .iter()
-        .filter(|path| read(path).is_none() && !HOOK_CONFIGS.contains(&path.as_str()))
+        .filter(|path| !HOOK_CONFIGS.contains(&path.as_str()))
         .filter(|path| **path != pre_commit)
         .map(|path| root.join(path));
     let unseen: Vec<PathBuf> = unseen
@@ -772,7 +784,7 @@ impl Prepared {
             branch: field("branch").map(str::to_string),
             trusted: field("trusted").map(str::to_string),
         };
-        fs::write(marker(&root, name), origin.mark(&self.seal, false))
+        crate::paths::write(marker(&root, name), origin.mark(&self.seal, false))
             .map_err(|error| format!("could not write command marker: {error}"))
     }
 }
@@ -804,7 +816,7 @@ impl Origin {
     /// What the mark says, or the copy itself when the mark is gone.
     fn of(root: &Path, name: &str) -> Option<Origin> {
         let known = |text: &str| (text != "-").then(|| text.to_string());
-        if let Ok(mark) = fs::read_to_string(marker(root, name))
+        if let Ok(mark) = crate::paths::read_text(marker(root, name))
             && let [_, head, branch, _, trusted] = mark.lines().collect::<Vec<_>>()[..]
         {
             return Some(Origin {
@@ -818,7 +830,8 @@ impl Origin {
 }
 
 fn is_unsettled(root: &Path, name: &str) -> bool {
-    fs::read_to_string(marker(root, name)).is_ok_and(|mark| mark.lines().nth(3) == Some(UNSETTLED))
+    crate::paths::read_text(marker(root, name))
+        .is_ok_and(|mark| mark.lines().nth(3) == Some(UNSETTLED))
 }
 
 /// Makes the snapshot of the watched files before an agent command runs. The caller
@@ -1090,7 +1103,7 @@ impl Snapshot {
         let manifest = format!("{:#}\n", self.manifest).into_bytes();
         if self.add_copy(MANIFEST, &manifest) {
             let mark = self.origin().mark(&seal(&self.kept), self.unsettled());
-            let _ = fs::write(marker(root, &self.name()), mark);
+            let _ = crate::paths::write(marker(root, &self.name()), mark);
         }
     }
 }
@@ -1107,7 +1120,7 @@ enum Found {
 
 fn open(root: &Path, name: &str) -> Found {
     let dir = runs(root).join(name);
-    let recorded = fs::read_to_string(marker(root, name)).ok();
+    let recorded = crate::paths::read_text(marker(root, name)).ok();
     if recorded.is_none() && !dir.exists() {
         return Found::Missing;
     }
@@ -1800,7 +1813,7 @@ fn note_clone(root: &Path) -> Result<(), String> {
         }
     }
     fs::create_dir_all(file.parent().unwrap_or(&file))
-        .and_then(|_| fs::write(&file, text))
+        .and_then(|_| crate::paths::write(&file, text))
         .map_err(|error| format!("could not note the remote branches: {error}"))
 }
 
@@ -1850,7 +1863,7 @@ fn remote_log(root: &Path, name: &str) -> Option<Vec<(String, String)>> {
 /// whose origin nothing in this clone tells. A push also moves a remote branch, so
 /// without a reflog a branch proves nothing.
 fn fetched(root: &Path) -> Result<(Vec<String>, Vec<String>), String> {
-    let cloned = fs::read_to_string(clone_notes(root)).unwrap_or_default();
+    let cloned = crate::paths::read_text(clone_notes(root)).unwrap_or_default();
     let (mut commits, mut unknown) = (Vec::new(), Vec::new());
     for (tip, name) in remote_branches(root)? {
         let Some(moves) = remote_log(root, &name) else {
@@ -2065,13 +2078,13 @@ impl HeadMove<'_> {
             return Ok(());
         }
         let file = unaccepted(self.root);
-        let mut list = fs::read_to_string(&file).unwrap_or_default();
+        let mut list = crate::paths::read_text(&file).unwrap_or_default();
         list.push_str(&format!(
             "{commit} {}\n",
             self.trusted.as_deref().unwrap_or("-")
         ));
         fs::create_dir_all(git_dir(self.root).join("lock"))
-            .and_then(|_| fs::write(&file, list))
+            .and_then(|_| crate::paths::write(&file, list))
             .map_err(|error| format!("could not note a commit: {error}"))?;
         keep_state(self.root, &file);
         Ok(())

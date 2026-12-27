@@ -144,7 +144,7 @@ fn details(
         .and_then(|found| found.into_iter().next())
         .map(|region| region.note)
         .unwrap_or_default();
-    let lines = fs::read(root.join(path))
+    let lines = crate::paths::read(root.join(path))
         .ok()
         .and_then(|bytes| regions(path, &decode(&bytes).0).ok())
         .and_then(|found| found.into_iter().find(|region| region.id == id))
@@ -154,7 +154,7 @@ fn details(
 
 /// The lock's current state on disk, to tell whether a pending proposal still applies.
 fn current(root: &Path, path: &str, id: &str) -> Option<String> {
-    lock_state(path, id, &fs::read(root.join(path)).ok()?)
+    lock_state(path, id, &crate::paths::read(root.join(path)).ok()?)
 }
 
 fn changed(
@@ -246,7 +246,7 @@ fn candidates(root: &Path) -> Result<Vec<Candidate>, String> {
     changed(root, &View::Worktree, "HEAD", None, &mut found)?;
     changed(root, &View::Index, "HEAD", None, &mut found)?;
     for setting in pending::settings(root) {
-        let now = fs::read(&setting.path)
+        let now = crate::paths::read(&setting.path)
             .ok()
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         if now != setting.before {

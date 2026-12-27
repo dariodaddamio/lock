@@ -1,7 +1,7 @@
 //! Turning the paths that agents send into repository-relative paths.
 
-use std::fs;
-use std::io::ErrorKind;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Error, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 /// Reads a file that a command may have changed. A command can put a pipe or a device where a
@@ -13,7 +13,39 @@ pub fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
     if !found.is_file() && !found.is_dir() {
         return Err(ErrorKind::NotFound.into());
     }
-    fs::read(path)
+    let mut bytes = Vec::new();
+    open(path)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Opens a file to read it, without waiting for anything. What is not a file is an error.
+pub fn open(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path)?;
+    if cfg!(unix) && !file.metadata()?.is_file() {
+        return Err(Error::other("it is not a file"));
+    }
+    Ok(file)
+}
+
+/// Reads one of git's or lock's own files as text. What is not a file is an error, because
+/// that is not the same as no file.
+pub fn read_text(path: impl AsRef<Path>) -> std::io::Result<String> {
+    let mut text = String::new();
+    open(path.as_ref())?.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// Writes one of lock's own files, whatever is at its place now.
+pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let path = path.as_ref();
+    if fs::metadata(path).is_ok_and(|found| !found.is_file() && !found.is_dir()) {
+        fs::remove_file(path)?;
+    }
+    fs::write(path, bytes)
 }
 
 /// A path with forward slashes. Only Windows separates folders with a backslash; elsewhere

@@ -75,7 +75,9 @@ pub fn save(
     });
     // A failure to save only means the person sees no proposal to review; the block stands.
     let file = dir.join(key);
-    if fs::create_dir_all(&dir).is_ok() && fs::write(&file, format!("{record:#}\n")).is_ok() {
+    if fs::create_dir_all(&dir).is_ok()
+        && crate::paths::write(&file, format!("{record:#}\n")).is_ok()
+    {
         crate::watch::keep_state(root, &file);
     }
 }
@@ -97,11 +99,11 @@ fn ledger(git: &Path) -> PathBuf {
 /// from one that an agent wrote and committed.
 pub fn remember_approval(root: &Path, approval: &str) -> Result<(), String> {
     let file = ledger(&git_dir(root));
-    let known = fs::read_to_string(&file).unwrap_or_default();
+    let known = crate::paths::read_text(&file).unwrap_or_default();
     let mut ids: Vec<&str> = known.lines().chain([approval]).collect();
     ids.drain(..ids.len().saturating_sub(REMEMBERED));
     fs::create_dir_all(git_dir(root).join("lock"))
-        .and_then(|_| fs::write(&file, ids.join("\n") + "\n"))
+        .and_then(|_| crate::paths::write(&file, ids.join("\n") + "\n"))
         .map_err(|error| format!("could not note the approval: {error}"))
 }
 
@@ -126,7 +128,7 @@ pub fn remembered_approvals(root: &Path) -> HashSet<String> {
     [common.clone()]
         .into_iter()
         .chain(worktrees)
-        .filter_map(|git| fs::read_to_string(ledger(&git)).ok())
+        .filter_map(|git| crate::paths::read_text(ledger(&git)).ok())
         .flat_map(|text| text.lines().map(str::to_string).collect::<Vec<_>>())
         .collect()
 }
@@ -198,7 +200,9 @@ pub fn save_setting(
     });
     let dir = settings_dir(root);
     let file = dir.join(format!("{}.json", &hash(path.as_bytes())[..16]));
-    if fs::create_dir_all(&dir).is_ok() && fs::write(&file, format!("{record:#}\n")).is_ok() {
+    if fs::create_dir_all(&dir).is_ok()
+        && crate::paths::write(&file, format!("{record:#}\n")).is_ok()
+    {
         crate::watch::keep_state(root, &file);
     }
 }

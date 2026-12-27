@@ -27,6 +27,7 @@ mod owner;
 mod patch;
 mod paths;
 mod pending;
+mod process;
 mod regions;
 mod repo;
 mod shell;

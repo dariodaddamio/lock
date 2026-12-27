@@ -2,6 +2,7 @@
 //! it was read, and counts only when the hash is its name.
 
 use super::{fill, read};
+use crate::paths::open;
 use miniz_oxide::inflate::TINFLStatus;
 use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
 use sha2::{Digest, Sha256};
@@ -148,8 +149,8 @@ fn numbers(bytes: &[u8]) -> impl Iterator<Item = u32> {
 impl Pack {
     fn open(index: &Path) -> Option<Pack> {
         let name = index.file_name()?.to_str()?.to_string();
-        let data = File::open(index.with_extension("pack")).ok()?;
-        let index = File::open(index).ok()?;
+        let data = open(&index.with_extension("pack")).ok()?;
+        let index = open(index).ok()?;
         let head = exactly(&index, 0, 8 + 1024)?;
         if head[..8] != [0xff, b't', b'O', b'c', 0, 0, 0, 2] {
             return None;
@@ -327,7 +328,7 @@ impl Many {
     /// `None` when it is in a form that lock does not know.
     fn open(file: &Path) -> Option<Many> {
         const MOST_PACKS: usize = 1 << 16;
-        let file = File::open(file).ok()?;
+        let file = open(file).ok()?;
         let size = file.metadata().ok()?.len();
         let head = exactly(&file, 0, 12)?;
         // The version, SHA-1, the number of parts, and that it does not build on another one.
