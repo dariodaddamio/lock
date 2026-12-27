@@ -166,8 +166,8 @@ def warm(repo, build):
 def quiet(text):
     """The message without what differs from run to run, such as which of git's threads
     is the first to tell of a broken object."""
-    text = re.sub(r"git could not (?:(?!loose object|unable to read|commit-graph|invalid object type|packfile).)*", "git could not ", text)
-    text = re.sub(r"(loose object|unable to read|commit-graph|invalid object type|packfile).*", r"\1", text, flags=re.S)
+    text = re.sub(r"git could not (?:(?!loose object|unable to read|commit-graph|invalid object type|packfile|packed object).)*", "git could not ", text)
+    text = re.sub(r"(loose object|unable to read|commit-graph|invalid object type|packfile|packed object).*", r"\1", text, flags=re.S)
     return re.sub(r"[0-9a-f]{12,}|\d+ ms|lock-runs\S+", "#", text)
 
 
@@ -235,8 +235,8 @@ def compare(repo, old, new, act, prefix=()):
         x, y = a.get(key), b.get(key)
         if key in ("files", "hashes") and x is not None and y is not None:
             for name in sorted(set(x) | set(y)):
-                if name not in y and not can_hold_locks(name):
-                    continue  # Watched in the old build for a marker that locks nothing.
+                if (name not in y or name not in x) and not can_hold_locks(name):
+                    continue  # Watched in one build for a marker that locks nothing.
                 differ(f"watched {key} {ascii(name)}", x.get(name, "-"), y.get(name, "-"))
         else:
             differ(f"watched {key}", x, y)

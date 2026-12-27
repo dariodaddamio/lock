@@ -81,6 +81,9 @@ def step(repo, dice):
     """One random change to a repository. git may refuse it."""
     def git(*args, **more):
         repo.git(*args, ok=False, **more)
+    def let_no_file_look_new():
+        time.sleep(0.03)
+        git("update-index", "-q", "--refresh", "--force-write-index")
     one = path(dice)
     kind = dice.randrange(38)
     if kind in (24, 29, 37) and not dice.odd:
@@ -157,13 +160,16 @@ def step(repo, dice):
         put(repo, ".gitattributes", dice.choice(["* text=auto\n", "*.ts binary\n", "*.ts -diff eol=crlf\n",
                                                    "*.md working-tree-encoding=UTF-16\n", "* ident\n"]))
     elif kind == 31:
+        let_no_file_look_new()
         git("checkout", "-q", dice.choice(["-b", "-B"]), "side")
     elif kind == 32:
+        let_no_file_look_new()
         git("checkout", "-q", "main")
         git("merge", "-q", "side")
     elif kind == 33:
         git("checkout", "-q", "--detach")
     elif kind == 34:
+        let_no_file_look_new()
         git(*dice.choice([("sparse-checkout", "set", "src"), ("sparse-checkout", "disable"),
                           ("sparse-checkout", "set", "--sparse-index", "src")]))
     elif kind == 35:
@@ -288,7 +294,7 @@ def bytes_only(seed, old, new):
             del data[dice.randrange(len(data) + 1):]
         os.chmod(at, 0o600)
         at.write_bytes(data)
-        locked = {name: repo.path(name).read_bytes() for name in CHANGED if b"LOCKED:" in repo.path(name).read_bytes()}
+        locked = {name: repo.path(name).read_bytes() for name in CHANGED if b"LOCKED: a START" in repo.path(name).read_bytes()}
         lines, direct, first, second = compare(repo, old, new, change_locked)
         lines += [f"{NOT_BACK} {name}" for name, text in locked.items()
                   if second["state"].get(str(Path("r") / name)) != text]
@@ -313,11 +319,14 @@ def is_known(lines, refused, direct):
     """0.4.0 refuses because git cannot read a file of HEAD, or complains about the commit
     graph, which only makes it faster. Lock knows from the hash of the file on disk that it
     has no marker, still watches every file that has one, and can put each one back.
-    With a damaged index, git itself lists what happens to be in its memory."""
+    With a damaged index, git itself lists what happens to be in its memory. Since 0.5.1 Lock
+    leaves more damaged indexes to git, and refuses with it where 0.5.0 went on."""
     if any(line.startswith(NOT_BACK) for line in lines):
         return False
     if not direct and all(line.startswith(("changed", "afterwards '<index>'")) for line in lines):
         return "index" in lines[0]
+    if not direct and "index" in lines[0] and any(line.startswith("before: exit code: old 0 | new 2") for line in lines):
+        return any("git could not" in line for line in lines)
     return refused and direct and any(word in line for line in lines for word in (
         "loose object", "unable to read", "commit-graph", "invalid object type", "packfile", "packed object"))
 
