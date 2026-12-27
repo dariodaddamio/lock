@@ -7,8 +7,7 @@
 - On macOS and Linux, Lock now reads Git's files itself instead of starting Git several times, as
   0.5.0 does on Windows. Checks around a shell command are faster there, most of all in large
   repositories. Lock still asks Git about everything it doesn't fully know.
-- On macOS, checks are fastest with Git from Homebrew. With Apple's Git, Lock asks Git for its
-  settings.
+- This works with Git from Homebrew and with Apple's Git from Xcode or the Command Line Tools.
 - Lock refuses a command if Git needs more than 3 GB of memory to read the repository, or if the
   files with locks take more than 512 MB together.
 - Lock recognizes the agent that started it more reliably, and no longer runs `ps` for that.

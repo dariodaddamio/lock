@@ -951,6 +951,47 @@ def names_that_differ_in_case(repo):
     config(repo, "[core]\n\tignorecase = true\n")
 
 
+def rename_and_change(repo):
+    os.rename(repo.path("a.ts"), repo.path("A.ts"))
+    os.rename(repo.path("src"), repo.path("SRC"))
+    repo.write("A.ts", EVIL)
+    repo.write("SRC/a.ts", EVIL)
+
+
+for fold in ("true", "false"):
+    def make(repo, fold=fold):
+        start(repo)
+        config(repo, f"[core]\n\tignorecase = {fold}\n")
+    make.__name__ = f"command_changes_letters_and_text_{'fold' if fold == 'true' else 'exact'}"
+    case(make, act=rename_and_change)
+
+    def make(repo, fold=fold):
+        start(repo)
+        config(repo, f"[core]\n\tignorecase = {fold}\n")
+        os.rename(repo.path("a.ts"), repo.path("A.ts"))
+        os.rename(repo.path("src"), repo.path("SRC"))
+    make.__name__ = f"names_with_other_letters_than_in_head_{'fold' if fold == 'true' else 'exact'}"
+    case(make)
+
+
+def change_both_forms(repo):
+    change(repo)
+    for name in ("\u00e9.ts", "e\u0301.ts"):
+        if repo.path(name).exists():
+            repo.write(name, EVIL)
+
+
+for fold in ("true", "false"):
+    def make(repo, fold=fold):
+        start(repo)
+        config(repo, f"[core]\n\tprecomposeunicode = {fold}\n")
+        repo.write("\u00e9.ts", LOCKED)
+        repo.git("update-index", "--index-info", given=f"100644 {blob(repo, LOCKED)}\te\u0301.ts\n".encode())
+        repo.git("commit", "-qm", "the other form")
+    make.__name__ = f"name_in_another_unicode_form_than_in_head_{fold}"
+    case(make, act=change_both_forms)
+
+
 @case
 def names_that_look_the_same(repo):
     start(repo, [("e\u0301.ts", LOCKED), ("\u00e9.ts", LOCKED)])

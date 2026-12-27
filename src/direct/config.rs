@@ -93,7 +93,8 @@ impl Settings {
             }
             Some(())
         };
-        add(system_file()?, "system")?;
+        let (file, scope) = system_file()?;
+        add(file, scope)?;
         let home = home()?;
         add(config_home(&home)?.join("git").join("config"), "global")?;
         add(home.join(".gitconfig"), "global")?;
@@ -365,7 +366,7 @@ pub(super) fn knows_this_git() -> bool {
 }
 
 #[cfg(windows)]
-fn system_file() -> Option<PathBuf> {
+fn system_file() -> Option<(PathBuf, &'static str)> {
     let program = std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join("git.exe"))
         .find(|file| file.is_file())?;
@@ -395,15 +396,18 @@ fn system_file() -> Option<PathBuf> {
     let file = install.join("etc").join("gitconfig");
     // Older versions of git had one more file for the whole computer.
     let shared = std::env::var_os("ProgramData").map(|dir| Path::new(&dir).join("Git/config"));
-    (file.is_file() && !shared.is_some_and(|shared| shared.exists())).then_some(file)
+    (file.is_file() && !shared.is_some_and(|shared| shared.exists())).then_some((file, "system"))
 }
 
 #[cfg(not(windows))]
-fn system_file() -> Option<PathBuf> {
+fn system_file() -> Option<(PathBuf, &'static str)> {
     let folders = std::env::var_os("PATH")?;
     let mut programs = std::env::split_paths(&folders).map(|dir| dir.join("git"));
     let program = programs.find(|file| !file.is_absolute() || file.exists())?;
     let real = program.canonicalize().ok()?;
+    if program == Path::new("/usr/bin/git") && cfg!(target_os = "macos") {
+        return Some((file_of_apples_git()?, "unknown"));
+    }
     if cfg!(target_os = "macos") {
         return ["/opt/homebrew", "/usr/local"]
             .into_iter()
@@ -412,12 +416,26 @@ fn system_file() -> Option<PathBuf> {
                 let is_from_brew = program == brew.join("bin/git")
                     && real.starts_with(brew.join("Cellar/git"))
                     && real.ends_with("bin/git");
-                is_from_brew.then(|| brew.join("etc/gitconfig"))
+                is_from_brew.then(|| (brew.join("etc/gitconfig"), "system"))
             });
     }
     let is_from_the_system =
         cfg!(target_os = "linux") && program.is_absolute() && real == Path::new("/usr/bin/git");
-    is_from_the_system.then(|| "/etc/gitconfig".into())
+    is_from_the_system.then(|| ("/etc/gitconfig".into(), "system"))
+}
+
+#[cfg(not(windows))]
+fn file_of_apples_git() -> Option<PathBuf> {
+    const OTHER_TOOLS: [&str; 3] = ["DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT"];
+    let has_other_tools = OTHER_TOOLS
+        .iter()
+        .any(|name| std::env::var_os(name).is_some());
+    if has_other_tools || Path::new("/etc/gitconfig").exists() {
+        return None;
+    }
+    let tools = std::fs::read_link("/var/db/xcode_select_link").ok()?;
+    let file = tools.join("usr/share/git-core/gitconfig");
+    (tools.is_absolute() && tools.join("usr/bin/git").is_file() && file.is_file()).then_some(file)
 }
 
 /// The settings in one file, or `None` when it holds something that lock does not read, such

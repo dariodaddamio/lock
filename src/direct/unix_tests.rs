@@ -3,7 +3,7 @@
 
 use super::config::knows_this_git;
 use super::tests::{Repo, hooks};
-use crate::repo::git_text;
+use crate::repo::{feed, git_text};
 use std::ffi::OsStr;
 use std::fs::{self, Permissions};
 use std::os::unix::ffi::OsStrExt;
@@ -249,4 +249,42 @@ fn pipes_sockets_and_devices_are_left_to_git() {
     }
     symlink("/dev/zero", repo.0.join("zero.ts")).expect("a link");
     repo.same_as_git("a link to a device");
+}
+
+#[test]
+fn a_locked_file_that_only_gets_other_letters() {
+    let Some(repo) = repo_with_a_lock() else {
+        return;
+    };
+    for setting in ["true", "false"] {
+        repo.git(&["config", "core.ignorecase", setting]);
+        fs::rename(repo.0.join("src/a.ts"), repo.0.join("src/A.ts")).expect("rename");
+        repo.same_as_git(&format!("a file, {setting}"));
+        assert!(repo.listed().expect("a list").contains(&"src/a.ts".into()));
+        fs::rename(repo.0.join("src/A.ts"), repo.0.join("src/a.ts")).expect("rename");
+        fs::rename(repo.0.join("src"), repo.0.join("SRC")).expect("rename");
+        repo.same_as_git(&format!("a folder, {setting}"));
+        assert!(repo.listed().expect("a list").contains(&"src/a.ts".into()));
+        fs::rename(repo.0.join("SRC"), repo.0.join("src")).expect("rename");
+    }
+}
+
+#[test]
+fn an_index_with_the_other_unicode_form_of_a_name() {
+    let Some(repo) = repo_with_a_lock() else {
+        return;
+    };
+    let (one_letter, two_letters) = ("\u{e9}.ts", "e\u{301}.ts");
+    repo.write(one_letter, LOCKED);
+    let object = git_text(&repo.0, &["rev-parse", "HEAD:src/a.ts"]).expect("an object");
+    let entry = format!("100644 {object}\t{two_letters}\n");
+    feed(&repo.0, &["update-index", "--index-info"], entry).expect("an entry");
+    repo.git(&["commit", "-qm", "the other form"]);
+    for setting in ["true", "false"] {
+        repo.git(&["config", "core.precomposeunicode", setting]);
+        repo.same_as_git(setting);
+        let listed = repo.listed().expect("a list");
+        assert!(listed.contains(&one_letter.into()), "{setting}");
+        assert!(listed.contains(&two_letters.into()), "{setting}");
+    }
 }

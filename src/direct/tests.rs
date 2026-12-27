@@ -1514,3 +1514,8 @@ fn an_index_with_a_damaged_part_is_left_to_git() {
     assert_eq!(read(&monitor(5, 12)), None, "more files than the index has");
     assert_eq!(read(&monitor(4, 13)), None, "another size");
 }
+
+#[test]
+fn says_where_the_settings_are() {
+    println!("lock knows this git: {}", knows_this_git());
+}
