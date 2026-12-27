@@ -11,10 +11,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
+MACOS = sys.platform == "darwin"
+LISTS_IN_3_GB = [] if WINDOWS else ["bash", "-c", 'ulimit -v 3000000 2>/dev/null; exec "$@"', "-"]
 LOCKED = "// LOCKED: a START\nx\n// LOCKED: a END\n"
 
 
@@ -48,6 +51,7 @@ class Repo:
             (self.work / name).mkdir()
         self.env = environment(self.work)
         self.extra = {}
+        self.shut = []
         self.cwd = None
         # Everything that a build may change is under `all`, so it can be put back.
         self.all = self.work / "all"
@@ -61,8 +65,8 @@ class Repo:
     def path(self, name):
         return self.root / name
 
-    def git(self, *args, cwd=None, given=None, ok=True):
-        done = subprocess.run(["git", *args], cwd=cwd or self.root, env=self.env, input=given,
+    def git(self, *args, cwd=None, given=None, ok=True, prefix=()):
+        done = subprocess.run([*prefix, "git", *args], cwd=cwd or self.root, env=self.env, input=given,
                               capture_output=True)
         if ok and done.returncode:
             raise RuntimeError(f"git {args}: {done.stderr.decode(errors='replace')}")
@@ -139,7 +143,7 @@ def state(repo):
             except OSError as error:
                 found[shown] = type(error).__name__
     # With a damaged index, git prints what happens to be in its memory.
-    listed = repo.git("ls-files", "-s", ok=False).splitlines()
+    listed = repo.git("ls-files", "-s", ok=False, prefix=LISTS_IN_3_GB).splitlines()
     found["<index>"] = [line for line in listed if line[:7] in ("100644 ", "100755 ", "120000 ", "160000 ")]
     found["<head>"] = repo.git("rev-parse", "HEAD", ok=False)
     return found
@@ -174,6 +178,8 @@ def copy(one, other):
     """A copy with the same times. A file that is mostly a hole stays one."""
     if WINDOWS:
         shutil.copytree(one, other, symlinks=True)
+    elif MACOS:
+        subprocess.run(["cp", "-ac", one, other], check=True, capture_output=True)
     else:
         subprocess.run(["cp", "-a", "--sparse=always", one, other], check=True, capture_output=True)
 
@@ -195,6 +201,8 @@ def compare(repo, old, new, act, prefix=()):
     for build in (old, new):
         remove(repo.all)
         copy(kept, repo.all)
+        for name in repo.shut:
+            os.chmod(repo.path(name), 0)
         remove(repo.work / "temp")
         (repo.work / "temp").mkdir()
         results.append(run(repo, build, act, prefix))

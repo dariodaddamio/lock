@@ -6,8 +6,7 @@ Modes: `all` (the default) makes a whole repository for each seed, `ignore` trie
 patterns on a full tree of files with a marker, and `bytes` changes single bytes of git's files.
 With FUZZ_SECONDS set, no new repository is started after that time.
 
-On Linux the new build needs the test switch `direct-everywhere`. Prints each seed with a
-difference, and how often the new build did the work without git.
+Prints each seed with a difference, and how often the new build did the work without git.
 """
 import os
 import random
